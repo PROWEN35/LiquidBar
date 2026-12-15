@@ -42,6 +42,11 @@ internal sealed class StickyStrand
     private double _low, _lowV, _up, _upV;
     private bool _merged;
     private double _wob, _wobV, _dome;
+
+    // The taskbar's glass edge is dragged up into a tent under the thread, and the island's
+    // bottom sags down into it. On the snap the tent drops, overshoots, wobbles, and sends
+    // ripples running out along the bar's edge.
+    private double _stretch, _stretch0, _tentH, _tentV, _tentX, _age, _wave0;
     private Point _drop; private Vector _dropV; private double _dropR;
 
     public bool Broken { get; private set; }
@@ -50,13 +55,17 @@ internal sealed class StickyStrand
     public double Tension { get; private set; }
 
     /// <summary>True while the snapped halves are still recoiling.</summary>
-    public bool Busy => Broken && (_low > 0.002 || Math.Abs(_lowV) > 0.05 || _up > 0.01 || _dropR > 0 || _dome > 0.02);
+    public bool Busy => Broken && (_low > 0.002 || Math.Abs(_lowV) > 0.05 || _up > 0.01 || _dropR > 0 ||
+                                   Math.Abs(_tentH) > 0.3 || Math.Abs(_tentV) > 3 || WaveAmp > 0.3);
+
+    private double WaveAmp => _wave0 * Math.Exp(-_age * 2.8);
 
     public void Reset()
     {
         Broken = false;
         _thin = 1; _prevLen = -1; _bead = 0; _midInit = false; Tension = 0;
         _dropR = 0; _dome = 0; _wob = _wobV = 0;
+        _stretch = 0; _tentH = _tentV = 0; _wave0 = 0;
     }
 
     /// <summary>Advance the simulation. Returns true on the frame the thread snaps.</summary>
@@ -82,6 +91,9 @@ internal sealed class StickyStrand
             _thin += (1 - _thin) * Math.Min(1, dt * (pulling ? 0.4 : 5)); // heals as it flows back together
 
         _bead = Smooth(0.62, 0.22, _thin) * Smooth(70, 120, L);
+        // How far the bar and the island are being dragged out of shape; viscous, so it lags a little.
+        double stretchTo = Math.Clamp((L - L0) / 150, 0, 1) * (0.7 + 0.3 * _thin);
+        _stretch += (stretchTo - _stretch) * Math.Min(1, dt * 12);
         Tension = Math.Clamp((L - L0) / 180, 0, 1) * Math.Clamp(_thin * 1.3, 0, 1);
 
         // The middle is viscous: it lags behind and sags a little when the card swings sideways.
@@ -110,6 +122,11 @@ internal sealed class StickyStrand
         _rBreak = Math.Max(BreakR, RMid(_len0));
         _low = 1; _lowV = 0; _up = 1; _upV = 0; _merged = false;
         _wob = 0; _wobV = 0; _dome = 0;
+        _stretch0 = _stretch;
+        _tentH = TentHeight(1, _stretch); _tentV = -60;   // the bar's edge lets go and drops
+        _tentX = TentX(b, t);
+        _age = 0;
+        _wave0 = 5 + 15 * _stretch;
         if (_bead > 0.25)
         {
             _drop = Curve(_b0, _c0, _t0, SB);
@@ -124,17 +141,17 @@ internal sealed class StickyStrand
         // Taskbar half: underdamped, so it overshoots into the bar and bounces back up.
         _lowV += (-_low * 200 - _lowV * 6.5) * dt;
         _low += _lowV * dt;
-        if (_low <= 0 && !_merged) { _merged = true; _dome = 1; _wobV += 10 + Math.Abs(_lowV) * 2; }
+        if (_low <= 0 && !_merged) { _merged = true; _tentV += 90 + Math.Abs(_lowV) * 20; }
         if (_merged) { _low = Math.Max(0, _low); if (_low == 0) _lowV = 0; }
 
         // Card half: snaps up into the card fast (about 120 ms).
         _upV += (-_up * 700 - _upV * 30) * dt;
         _up = Math.Max(0, _up + _upV * dt);
 
-        // Wobbling dome left on the taskbar, fading away.
-        _wobV += (-_wob * 320 - _wobV * 7) * dt;
-        _wob += _wobV * dt;
-        if (_merged) _dome = Math.Max(0, _dome - dt * 0.9);
+        // The torn edge of the bar: underdamped, so it dips, rebounds and wobbles flat.
+        _tentV += (-_tentH * 240 - _tentV * 9) * dt;
+        _tentH += _tentV * dt;
+        _age += dt;
 
         // The satellite bead falls back and is swallowed by the dome.
         if (_dropR > 0)
@@ -144,8 +161,7 @@ internal sealed class StickyStrand
             if (_drop.Y + _dropR >= b.Y - 2)
             {
                 _dropR = 0;
-                _dome = Math.Max(_dome, 0.8);
-                _wobV += 6;
+                _tentV += 70;
             }
         }
     }
@@ -172,6 +188,12 @@ internal sealed class StickyStrand
                 double bead = _bead * (2.2 + rm) * Math.Exp(-Sq((s - SB) / 0.05));
                 return core + foot + cap + bead;
             }));
+            var tb = TentX(b, t);
+            double sig = 24 + 40 * _stretch;
+            Add(group, outlines, Bump(tb, b.Y - 2, TentHeight(k, _stretch), sig, -1));
+            // The island's bottom sags down into the thread.
+            double sag = k * (2 + 15 * _stretch);
+            Add(group, outlines, Bump(t.X + (b.X - t.X) * 0.06, t.Y + 1, sag, Math.Min(tipHalf * 0.85 + 12 * _stretch, 60), +1));
             return (group, outlines);
         }
 
@@ -188,14 +210,16 @@ internal sealed class StickyStrand
             var tip = Curve(_b0, _c0, _t0, end);
             AddCircle(group, outlines, tip, _rBreak + 1.2 + 5 * grow);
         }
-        else if (_dome > 0.02)
+
+        // The bar's torn edge wobbling flat, with ripples running out both ways.
         {
-            // Wobbling dome sinking back into the bar.
-            double w = RBase * k * (1 - 0.18 * _wob);
-            double h = Math.Max(0, (13 + 10 * _wob) * _dome);
-            var e = new EllipseGeometry(new Point(b.X, b.Y + 2), w, h);
-            group.Children.Add(e);
-            outlines.Add(EllipsePts(new Point(b.X, b.Y + 2), w, h));
+            double sig = 24 + 40 * _stretch0;
+            double amp = WaveAmp, dist = 40 + 240 * _age, ws = 12 + 18 * _age;
+            double tent = _tentH;
+            var pts = Profile(_tentX, b.Y - 2, sig * 3 + dist + ws * 3, -1, x =>
+                tent * Math.Exp(-x * x / (2 * sig * sig)) +
+                amp * (Math.Exp(-Sq(x - dist) / (2 * ws * ws)) + Math.Exp(-Sq(x + dist) / (2 * ws * ws))));
+            if (pts != null) Add(group, outlines, pts);
         }
 
         // Card half: hangs from the card and snaps up into it.
@@ -211,6 +235,8 @@ internal sealed class StickyStrand
             Add(group, outlines, Ribbon(end, mid, t, 0, 1, s =>
                 core + Math.Max(0, tipHalf * k - core) * Math.Exp(-(1 - s) / ell)));
             AddCircle(group, outlines, end, _rBreak + 1.2 + 4 * (1 - _up));
+            double sag = (2 + 15 * _stretch0) * _up;
+            if (sag > 0.4) Add(group, outlines, Bump(t.X, t.Y + 1, sag, Math.Min(tipHalf * 0.85 + 12 * _stretch0, 60), +1));
         }
 
         if (_dropR > 0) AddCircle(group, outlines, _drop, _dropR);
@@ -218,6 +244,32 @@ internal sealed class StickyStrand
     }
 
     // ---------------------------------------------------------------- geometry helpers
+
+    private static double TentHeight(double k, double stretch) => k * (4 + 46 * stretch);
+    private static double TentX(Point b, Point t) => b.X + (t.X - b.X) * 0.18;   // leans toward the pull
+
+    /// <summary>A Gaussian bump on a horizontal edge: up (dir -1, the taskbar) or down (dir +1, the island).</summary>
+    private static Point[] Bump(double cx, double y, double h, double sigma, int dir) =>
+        Profile(cx, y, sigma * 3, dir, x => h * Math.Exp(-x * x / (2 * sigma * sigma))) ?? new[] { new Point(cx, y), new Point(cx + 1, y), new Point(cx, y + 1) };
+
+    private static Point[]? Profile(double cx, double y, double half, int dir, Func<double, double> height)
+    {
+        const int M = 40;
+        var pts = new List<Point>(M + 3);
+        double max = 0;
+        for (int i = 0; i <= M; i++)
+        {
+            double x = -half + 2 * half * i / M;
+            double hgt = Math.Max(0, height(x));
+            max = Math.Max(max, hgt);
+            pts.Add(new Point(cx + x, y + dir * hgt));
+        }
+        if (max < 0.3) return null;
+        // Close the shape a few pixels inside the edge so it merges with the bar / island.
+        pts.Add(new Point(cx + half, y - dir * 4));
+        pts.Add(new Point(cx - half, y - dir * 4));
+        return pts.ToArray();
+    }
 
     private Point Control(Point b, Point t)
     {

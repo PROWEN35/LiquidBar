@@ -614,7 +614,7 @@ internal sealed class MusicIsland : Window
         Set(_tintB, AlbumColors.WithAlpha(graphite, 0xC0), 1);
         Set(_rimBottom, Color.FromArgb(0x48, 255, 255, 255), 1);
         Set(_neckTop, AlbumColors.WithAlpha(graphite, 0xD0), 0);
-        Set(_neckBottom, Color.FromArgb(0x70, 0x3A, 0x3D, 0x46), 1);
+        Set(_neckBottom, Color.FromArgb(0xA8, 0x3A, 0x3D, 0x46), 1);   // bar side: solid enough to read as the bar's glass lifting
         Set(_artPhA, AlbumColors.WithAlpha(accent, 0xE0), 0);
         Set(_artPhB, AlbumColors.WithAlpha(deep, 0xF0), 1);
         Set(_fillA, Color.FromArgb(0xF0, 255, 255, 255), 0);
@@ -1179,7 +1179,7 @@ internal sealed class MusicIsland : Window
         double w = Math.Max(_w.X, 40), h = Math.Max(_h.X, 20);
         double maxX = Math.Max(0, (CanvasW - w) / 2 - 6);
         _tx.Target = Math.Clamp(x, -maxX, maxX);
-        _ty.Target = Math.Clamp(y, -(CanvasH - h - 24), 8);
+        _ty.Target = Math.Clamp(y, -(CanvasH - h - 44), 8);
     }
 
     private void OnRelease(object sender, MouseButtonEventArgs e)
