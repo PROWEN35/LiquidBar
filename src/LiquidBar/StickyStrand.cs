@@ -1,77 +1,80 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Media;
 
 namespace LiquidBar;
 
 /// <summary>
-/// The sticky thread between the taskbar and a music island being pulled off it.
+/// The thread of sticky water between the taskbar and a music island being pulled off it.
 ///
-/// Modelled on how viscoelastic goo (honey, melted cheese, slime, pressure-sensitive
-/// adhesive) behaves when you pull it apart:
+/// Modelled on how a sticky liquid (sugar water, syrup, slime) behaves when pulled apart:
 ///  * Tack: it holds for the first few pixels, then yields and flows.
 ///  * Volume is conserved, so the thread gets thinner as it gets longer (r ~ 1/sqrt(L)).
-///  * Elasto-capillary necking: the middle thins exponentially while it is stretched,
-///    faster the faster you pull. A slow pull strings out long; a yank snaps short.
-///  * Beads-on-a-string: as the neck gets thin, fluid gathers into a small satellite bead.
-///  * Pinch-off at the thinnest point, then both halves recoil. Each free end collects
-///    fluid into a bulb as it retracts (Taylor-Culick rim), the taskbar half sinks back
-///    into a wobbling dome and the bead falls back as a droplet.
+///  * Necking: the middle thins while it is stretched, faster the faster you pull, so a
+///    slow pull strings out long and a yank snaps short.
+///  * Rayleigh-Plateau: surface tension makes ripples travel along the thread; as it thins
+///    they grow into a row of beads (beads-on-a-string).
+///  * Pinch-off at the thinnest point. Both halves recoil with a bulb on the free end, every
+///    bead becomes a falling droplet, and each droplet splashes (a small crown of droplets
+///    bounces up) and sends ripples along the bar.
+///  * The bar's surface is dragged up into a mound under the thread and the island's bottom
+///    sags into it; on the snap the mound drops, rebounds and wobbles flat.
 /// Coordinates are the island window's canvas DIPs; y grows downward (the taskbar is below).
 /// </summary>
 internal sealed class StickyStrand
 {
     private const double L0 = 22;        // rest length the volume is measured against
-    private const double R0 = 15;        // half-width of the thread's middle at rest
+    private const double R0 = 14;        // half-width of the thread's middle at rest
     private const double RBase = 28;     // meniscus foot on the taskbar
-    private const double BreakR = 0.9;   // pinches off below this half-width
+    private const double BreakR = 0.8;   // pinches off below this half-width
     private const double MaxLen = 380;   // never strings further than this
     private const double SP = 0.42;      // where the neck concentrates (0 taskbar … 1 card)
-    private const double SB = 0.56;      // where the satellite bead forms
-    private const int N = 30;            // samples along the thread
+    private const double Gravity = 2400; // DIP/s²
+    private const int N = 44;            // samples along the thread
+
+    private sealed class Drop { public Point P; public Vector V; public double R; public bool Splashes; }
+    private sealed class Ripple { public double X, Age, Amp; }
 
     private double _thin = 1;            // necking factor: 1 healthy … 0 pinched
     private double _prevLen = -1;
-    private double _bead;
+    private double _time;
     private Point _mid; private Vector _midV; private bool _midInit;
 
     // After the break.
     private Point _b0, _c0, _t0;         // the thread's centreline when it snapped
-    private double _len0, _rBreak, _tip0;
+    private double _len0, _rBreak;
     private double _low, _lowV, _up, _upV;
     private bool _merged;
-    private double _wob, _wobV, _dome;
+    private readonly List<Drop> _drops = new();
+    private readonly List<Ripple> _ripples = new();
 
-    // The taskbar's glass edge is dragged up into a tent under the thread, and the island's
-    // bottom sags down into it. On the snap the tent drops, overshoots, wobbles, and sends
-    // ripples running out along the bar's edge.
-    private double _stretch, _stretch0, _tentH, _tentV, _tentX, _age, _wave0;
-    private Point _drop; private Vector _dropV; private double _dropR;
+    // The bar's mound and the island's sag.
+    private double _stretch, _stretch0, _tentH, _tentV, _tentX;
 
     public bool Broken { get; private set; }
 
     /// <summary>0 … 1: how hard the intact thread pulls the card back toward the taskbar.</summary>
     public double Tension { get; private set; }
 
-    /// <summary>True while the snapped halves are still recoiling.</summary>
-    public bool Busy => Broken && (_low > 0.002 || Math.Abs(_lowV) > 0.05 || _up > 0.01 || _dropR > 0 ||
-                                   Math.Abs(_tentH) > 0.3 || Math.Abs(_tentV) > 3 || WaveAmp > 0.3);
-
-    private double WaveAmp => _wave0 * Math.Exp(-_age * 2.8);
+    /// <summary>True while the snapped halves, droplets and ripples are still moving.</summary>
+    public bool Busy => Broken && (_low > 0.002 || Math.Abs(_lowV) > 0.05 || _up > 0.01 || _drops.Count > 0 ||
+                                   Math.Abs(_tentH) > 0.3 || Math.Abs(_tentV) > 3 || _ripples.Any(r => Amp(r) > 0.3));
 
     public void Reset()
     {
         Broken = false;
-        _thin = 1; _prevLen = -1; _bead = 0; _midInit = false; Tension = 0;
-        _dropR = 0; _dome = 0; _wob = _wobV = 0;
-        _stretch = 0; _tentH = _tentV = 0; _wave0 = 0;
+        _thin = 1; _prevLen = -1; _midInit = false; Tension = 0;
+        _stretch = 0; _tentH = _tentV = 0;
+        _drops.Clear(); _ripples.Clear();
     }
 
     /// <summary>Advance the simulation. Returns true on the frame the thread snaps.</summary>
     public bool Step(double dt, Point b, Point t, bool pulling)
     {
         if (dt <= 0) return false;
+        _time += dt;
         if (Broken) { StepBroken(dt, b); return false; }
 
         double L = Dist(b, t);
@@ -82,24 +85,23 @@ internal sealed class StickyStrand
 
         if (pulling && strain > 1.5)
         {
-            // Rate-dependent: thinning grows faster than linearly with strain rate, so a slow
-            // pull strings out long and a yank snaps short. A held stretch slowly creeps and drips.
+            // Rate-dependent: thinning grows faster than linearly with pull speed, so a slow
+            // pull strings out long and a yank snaps short. A held stretch slowly drips.
             double v = Math.Max(0, rate * Math.Max(L, L0));   // pull speed, DIP/s
-            _thin *= Math.Exp(-dt * (0.08 + 0.0056 * v * (1 + v / 400)));
+            _thin *= Math.Exp(-dt * (0.1 + 0.006 * v * (1 + v / 400)));
         }
         else
-            _thin += (1 - _thin) * Math.Min(1, dt * (pulling ? 0.4 : 5)); // heals as it flows back together
+            _thin += (1 - _thin) * Math.Min(1, dt * (pulling ? 0.4 : 5)); // flows back together
 
-        _bead = Smooth(0.62, 0.22, _thin) * Smooth(70, 120, L);
-        // How far the bar and the island are being dragged out of shape; viscous, so it lags a little.
+        // How far the bar and the island are being dragged out of shape; lags a little.
         double stretchTo = Math.Clamp((L - L0) / 150, 0, 1) * (0.7 + 0.3 * _thin);
         _stretch += (stretchTo - _stretch) * Math.Min(1, dt * 12);
         Tension = Math.Clamp((L - L0) / 180, 0, 1) * Math.Clamp(_thin * 1.3, 0, 1);
 
-        // The middle is viscous: it lags behind and sags a little when the card swings sideways.
+        // The middle lags behind and sags when the card swings sideways.
         var target = new Point((b.X + t.X) / 2, (b.Y + t.Y) / 2 + Math.Abs(t.X - b.X) * 0.08);
         if (!_midInit) { _mid = target; _midV = default; _midInit = true; }
-        var acc = (target - _mid) * 240 - _midV * 15;
+        var acc = (target - _mid) * 240 - _midV * 13;
         _midV += acc * dt;
         _mid += _midV * dt;
 
@@ -113,6 +115,11 @@ internal sealed class StickyStrand
 
     private double RMid(double L) => R0 * Math.Sqrt(L0 / Math.Max(L, L0)) * _thin;
 
+    // Rayleigh-Plateau ripples: travelling waves along the thread that grow into beads as it thins.
+    private double WaveCount(double L) => Math.Clamp(L / 46, 1, 7);
+    private double WaveAmp => 0.05 + 0.75 * Smooth(0.75, 0.15, _thin);
+    private double Wave(double s, double L) => Math.Sin(2 * Math.PI * (s * WaveCount(L) - _time * 0.55));
+
     private void Break(Point b, Point t)
     {
         Broken = true;
@@ -121,80 +128,124 @@ internal sealed class StickyStrand
         _len0 = Dist(b, t);
         _rBreak = Math.Max(BreakR, RMid(_len0));
         _low = 1; _lowV = 0; _up = 1; _upV = 0; _merged = false;
-        _wob = 0; _wobV = 0; _dome = 0;
         _stretch0 = _stretch;
-        _tentH = TentHeight(1, _stretch); _tentV = -60;   // the bar's edge lets go and drops
+        _tentH = TentHeight(1, _stretch); _tentV = -80;   // the bar's surface lets go and drops
         _tentX = TentX(b, t);
-        _age = 0;
-        _wave0 = 5 + 15 * _stretch;
-        if (_bead > 0.25)
+        _ripples.Clear();
+        _ripples.Add(new Ripple { X = _tentX, Amp = 5 + 15 * _stretch });
+
+        // Every bead on the thread becomes a droplet.
+        _drops.Clear();
+        double wa = WaveAmp;
+        if (wa > 0.25)
         {
-            _drop = Curve(_b0, _c0, _t0, SB);
-            _dropV = _midV * 0.35 + new Vector(0, -40);
-            _dropR = 2 + 3.2 * _bead;
+            double n = WaveCount(_len0), rm = RMid(_len0);
+            for (int i = 0; i < 400; i++)
+            {
+                double s = i / 400.0;
+                if (s < 0.12 || s > 0.9 || Math.Abs(s - SP) < 0.06) continue;
+                double prev = Wave(s - 0.0025, _len0), here = Wave(s, _len0), next = Wave(s + 0.0025, _len0);
+                if (here > prev && here >= next && here > 0.9)
+                {
+                    double r = Math.Clamp(1.2 + rm * 2 * wa + 3.6 * Smooth(0.7, 0.2, _thin), 1.6, 5.5);
+                    _drops.Add(new Drop
+                    {
+                        P = Curve(_b0, _c0, _t0, s),
+                        V = _midV * 0.3 + new Vector(0, s > SP ? -70 * (s - SP) : 0),
+                        R = r, Splashes = true,
+                    });
+                }
+            }
         }
-        else _dropR = 0;
     }
 
     private void StepBroken(double dt, Point b)
     {
         // Taskbar half: underdamped, so it overshoots into the bar and bounces back up.
-        _lowV += (-_low * 200 - _lowV * 6.5) * dt;
+        _lowV += (-_low * 220 - _lowV * 6) * dt;
         _low += _lowV * dt;
-        if (_low <= 0 && !_merged) { _merged = true; _tentV += 90 + Math.Abs(_lowV) * 20; }
+        if (_low <= 0 && !_merged) { _merged = true; _tentV += 90 + Math.Abs(_lowV) * 20; _ripples.Add(new Ripple { X = _b0.X, Amp = 4 }); }
         if (_merged) { _low = Math.Max(0, _low); if (_low == 0) _lowV = 0; }
 
         // Card half: snaps up into the card fast (about 120 ms).
         _upV += (-_up * 700 - _upV * 30) * dt;
         _up = Math.Max(0, _up + _upV * dt);
 
-        // The torn edge of the bar: underdamped, so it dips, rebounds and wobbles flat.
-        _tentV += (-_tentH * 240 - _tentV * 9) * dt;
+        // The bar's surface: water is bouncy, so it dips, rebounds and wobbles flat.
+        _tentV += (-_tentH * 240 - _tentV * 7) * dt;
         _tentH += _tentV * dt;
-        _age += dt;
+        foreach (var r in _ripples) r.Age += dt;
+        _ripples.RemoveAll(r => Amp(r) < 0.2);
 
-        // The satellite bead falls back and is swallowed by the dome.
-        if (_dropR > 0)
+        // Droplets fall; each one splashes into the bar.
+        var landed = new List<Drop>();
+        foreach (var d in _drops)
         {
-            _dropV += new Vector(0, 2400) * dt;
-            _drop += _dropV * dt;
-            if (_drop.Y + _dropR >= b.Y - 2)
-            {
-                _dropR = 0;
-                _tentV += 70;
-            }
+            d.V += new Vector(0, Gravity) * dt;
+            d.P += d.V * dt;
+            if (d.P.Y + d.R >= b.Y - 2 && d.V.Y > 0) landed.Add(d);
+        }
+        foreach (var d in landed)
+        {
+            _drops.Remove(d);
+            _ripples.Add(new Ripple { X = d.P.X, Amp = d.R * 1.3 });
+            _tentV += d.R * 8;
+            if (d.Splashes && d.R > 2.2)
+                for (int side = -1; side <= 1; side += 2)
+                    _drops.Add(new Drop
+                    {
+                        P = new Point(d.P.X + side * d.R * 0.6, b.Y - 4),
+                        V = new Vector(side * (70 + d.R * 12), -(150 + d.R * 20)),
+                        R = Math.Max(1.1, d.R * 0.38), Splashes = false,
+                    });
         }
     }
 
-    /// <summary>Geometry to draw and outlines for the window region. k scales thickness (0.5 resting drip … 1 pulled).</summary>
-    public (Geometry? geo, List<Point[]> outlines) Build(Point b, Point t, double tipHalf, double k)
+    private static double Amp(Ripple r) => r.Amp * Math.Exp(-r.Age * 2.6);
+
+    /// <summary>
+    /// Geometry to draw (liquid body and its highlights) and outlines for the window region.
+    /// k scales thickness (0.5 resting drip … 1 pulled).
+    /// </summary>
+    public (Geometry? body, Geometry? shine, List<Point[]> outlines) Build(Point b, Point t, double tipHalf, double k)
     {
         var outlines = new List<Point[]>();
         var group = new GeometryGroup { FillRule = FillRule.Nonzero };
+        var shine = new GeometryGroup { FillRule = FillRule.Nonzero };
 
         if (!Broken)
         {
             double L = Dist(b, t);
-            if (k < 0.02 || L < 1) return (null, outlines);
+            if (k < 0.02 || L < 1) return (null, null, outlines);
             var c = Control(b, t);
             double rm = RMid(L) * Math.Max(k, 0.5);
             double ell = Math.Clamp(10 / L, 0.03, 0.5);
             double hour = 1.3 * (1 - _thin);
-            Add(group, outlines, Ribbon(b, c, t, 0, 1, s =>
+            double wa = WaveAmp;
+            Func<double, double> radius = s =>
             {
                 double core = rm * (1 + hour * Sq((s - SP) / 0.32));
+                // Ripples fade out toward the feet and vanish at the pinch point.
+                double env = Smooth(0.05, 0.2, s) * Smooth(0.95, 0.8, s) * Smooth(0.0, 0.08, Math.Abs(s - SP));
+                double w = Wave(s, L);
+                core *= 1 + wa * env * w;
+                // Beads: the crests swell into drops that stay round while the thread between them thins.
+                core += env * Smooth(0.7, 0.2, _thin) * Math.Pow(Math.Max(0, w), 4) * 3.6;
                 double foot = Math.Max(0, RBase * k - core) * Math.Exp(-s / ell);
                 double cap = Math.Max(0, tipHalf * k - core) * Math.Exp(-(1 - s) / ell);
-                double bead = _bead * (2.2 + rm) * Math.Exp(-Sq((s - SB) / 0.05));
-                return core + foot + cap + bead;
-            }));
-            var tb = TentX(b, t);
+                return Math.Max(0.4, core) + foot + cap;
+            };
+            Add(group, outlines, Ribbon(b, c, t, 0, 1, radius));
+            Streak(shine, b, c, t, 0.12, 0.88, radius);
+
             double sig = 24 + 40 * _stretch;
-            Add(group, outlines, Bump(tb, b.Y - 2, TentHeight(k, _stretch), sig, -1));
+            var tx = TentX(b, t);
+            double tentH = TentHeight(k, _stretch);
+            Add(group, outlines, Profile(tx, b.Y - 2, sig * 3, -1, x => tentH * Gauss(x, sig) + Surface(x, tx, 1.2 * _stretch)) ?? Flat(tx, b.Y));
             // The island's bottom sags down into the thread.
             double sag = k * (2 + 15 * _stretch);
             Add(group, outlines, Bump(t.X + (b.X - t.X) * 0.06, t.Y + 1, sag, Math.Min(tipHalf * 0.85 + 12 * _stretch, 60), +1));
-            return (group, outlines);
+            return (group, shine, outlines);
         }
 
         // Taskbar half: a stub from the foot up to its retracting free end, which carries a bulb.
@@ -205,20 +256,35 @@ internal sealed class StickyStrand
             double ell = Math.Clamp(16 / Math.Max(stubLen, 1), 0.04, 0.9) * end;
             double grow = 1 - _low;
             double core = _rBreak + (R0 * 0.55 - _rBreak) * grow;
-            Add(group, outlines, Ribbon(_b0, _c0, _t0, 0, end, s =>
-                core + Math.Max(0, RBase * k - core) * Math.Exp(-s / Math.Max(ell, 1e-3))));
-            var tip = Curve(_b0, _c0, _t0, end);
-            AddCircle(group, outlines, tip, _rBreak + 1.2 + 5 * grow);
+            Func<double, double> radius = s => core + Math.Max(0, RBase * k - core) * Math.Exp(-s / Math.Max(ell, 1e-3));
+            Add(group, outlines, Ribbon(_b0, _c0, _t0, 0, end, radius));
+            Streak(shine, _b0, _c0, _t0, end * 0.15, end * 0.9, radius);
+            AddDrop(group, shine, outlines, Curve(_b0, _c0, _t0, end), _rBreak + 1.2 + 5 * grow);
         }
 
-        // The bar's torn edge wobbling flat, with ripples running out both ways.
+        // The bar's surface wobbling flat, with ripples running out from the snap and every splash.
         {
             double sig = 24 + 40 * _stretch0;
-            double amp = WaveAmp, dist = 40 + 240 * _age, ws = 12 + 18 * _age;
+            double lo = _tentX - sig * 3, hi = _tentX + sig * 3;
+            foreach (var r in _ripples)
+            {
+                double dist = 30 + 230 * r.Age, ws = 10 + 16 * r.Age;
+                lo = Math.Min(lo, r.X - dist - ws * 3);
+                hi = Math.Max(hi, r.X + dist + ws * 3);
+            }
             double tent = _tentH;
-            var pts = Profile(_tentX, b.Y - 2, sig * 3 + dist + ws * 3, -1, x =>
-                tent * Math.Exp(-x * x / (2 * sig * sig)) +
-                amp * (Math.Exp(-Sq(x - dist) / (2 * ws * ws)) + Math.Exp(-Sq(x + dist) / (2 * ws * ws))));
+            double cx = (lo + hi) / 2;
+            var pts = Profile(cx, b.Y - 2, (hi - lo) / 2, -1, x =>
+            {
+                double X = cx + x;
+                double h = tent * Gauss(X - _tentX, sig);
+                foreach (var r in _ripples)
+                {
+                    double dist = 30 + 230 * r.Age, ws = 10 + 16 * r.Age, a = Amp(r);
+                    h += a * (Gauss(X - r.X - dist, ws) + Gauss(X - r.X + dist, ws) + 0.6 * Gauss(X - r.X, 8) * Math.Exp(-r.Age * 9));
+                }
+                return h;
+            }, 90);
             if (pts != null) Add(group, outlines, pts);
         }
 
@@ -232,34 +298,41 @@ internal sealed class StickyStrand
             var mid = new Point((t.X + end.X) / 2, (t.Y + end.Y) / 2);
             double core = _rBreak + (R0 * 0.5 - _rBreak) * (1 - _up);
             double ell = Math.Clamp(14 / Math.Max(len, 1), 0.04, 0.9);
-            Add(group, outlines, Ribbon(end, mid, t, 0, 1, s =>
-                core + Math.Max(0, tipHalf * k - core) * Math.Exp(-(1 - s) / ell)));
-            AddCircle(group, outlines, end, _rBreak + 1.2 + 4 * (1 - _up));
+            Func<double, double> radius = s => core + Math.Max(0, tipHalf * k - core) * Math.Exp(-(1 - s) / ell);
+            Add(group, outlines, Ribbon(end, mid, t, 0, 1, radius));
+            Streak(shine, end, mid, t, 0.1, 0.85, radius);
+            AddDrop(group, shine, outlines, end, _rBreak + 1.2 + 4 * (1 - _up));
             double sag = (2 + 15 * _stretch0) * _up;
             if (sag > 0.4) Add(group, outlines, Bump(t.X, t.Y + 1, sag, Math.Min(tipHalf * 0.85 + 12 * _stretch0, 60), +1));
         }
 
-        if (_dropR > 0) AddCircle(group, outlines, _drop, _dropR);
-        return (group.Children.Count > 0 ? group : null, outlines);
+        foreach (var d in _drops) AddDrop(group, shine, outlines, d.P, d.R, d.V);
+        return (group.Children.Count > 0 ? group : null, shine.Children.Count > 0 ? shine : null, outlines);
     }
 
     // ---------------------------------------------------------------- geometry helpers
 
     private static double TentHeight(double k, double stretch) => k * (4 + 46 * stretch);
     private static double TentX(Point b, Point t) => b.X + (t.X - b.X) * 0.18;   // leans toward the pull
+    private static double Gauss(double x, double sigma) => Math.Exp(-x * x / (2 * sigma * sigma));
+
+    /// <summary>Small capillary ripples on the lifted water surface while it is being pulled.</summary>
+    private double Surface(double x, double cx, double amp) =>
+        amp * Gauss(x, 70) * Math.Sin(x / 7 - _time * 9);
+
+    private static Point[] Flat(double cx, double y) => new[] { new Point(cx - 1, y), new Point(cx + 1, y), new Point(cx, y + 1) };
 
     /// <summary>A Gaussian bump on a horizontal edge: up (dir -1, the taskbar) or down (dir +1, the island).</summary>
     private static Point[] Bump(double cx, double y, double h, double sigma, int dir) =>
-        Profile(cx, y, sigma * 3, dir, x => h * Math.Exp(-x * x / (2 * sigma * sigma))) ?? new[] { new Point(cx, y), new Point(cx + 1, y), new Point(cx, y + 1) };
+        Profile(cx, y, sigma * 3, dir, x => h * Gauss(x, sigma)) ?? Flat(cx, y);
 
-    private static Point[]? Profile(double cx, double y, double half, int dir, Func<double, double> height)
+    private static Point[]? Profile(double cx, double y, double half, int dir, Func<double, double> height, int m = 44)
     {
-        const int M = 40;
-        var pts = new List<Point>(M + 3);
+        var pts = new List<Point>(m + 3);
         double max = 0;
-        for (int i = 0; i <= M; i++)
+        for (int i = 0; i <= m; i++)
         {
-            double x = -half + 2 * half * i / M;
+            double x = -half + 2 * half * i / m;
             double hgt = Math.Max(0, height(x));
             max = Math.Max(max, hgt);
             pts.Add(new Point(cx + x, y + dir * hgt));
@@ -313,6 +386,35 @@ internal sealed class StickyStrand
         return pts;
     }
 
+    /// <summary>The bright specular streak a lit cylinder of water shows on one side.</summary>
+    private static void Streak(GeometryGroup g, Point p0, Point p1, Point p2, double s0, double s1, Func<double, double> r)
+    {
+        if (s1 - s0 < 0.02) return;
+        const int M = 30;
+        var a = new Point[M + 1];
+        var b = new Point[M + 1];
+        for (int i = 0; i <= M; i++)
+        {
+            double s = s0 + (s1 - s0) * i / M;
+            var p = Curve(p0, p1, p2, s);
+            var tg = Tangent(p0, p1, p2, s);
+            var n = new Vector(-tg.Y, tg.X);
+            if (n.X > 0) n = -n;                 // light comes from the upper left
+            double w = Math.Max(0.35, r(s));
+            double taper = Math.Sin(Math.PI * i / M);
+            double half = Math.Min(1.4, w * 0.16) * taper;
+            var c = p + n * (w * 0.5);
+            a[i] = c + n * half;
+            b[i] = c - n * half;
+        }
+        var fig = new PathFigure { StartPoint = a[0], IsClosed = true, IsFilled = true };
+        fig.Segments.Add(new PolyLineSegment(a[1..], true));
+        fig.Segments.Add(new PolyLineSegment(b.Reverse(), true));
+        var geo = new PathGeometry();
+        geo.Figures.Add(fig);
+        g.Children.Add(geo);
+    }
+
     private static void Add(GeometryGroup g, List<Point[]> outlines, Point[] pts)
     {
         var fig = new PathFigure { StartPoint = pts[0], IsClosed = true, IsFilled = true };
@@ -323,21 +425,24 @@ internal sealed class StickyStrand
         outlines.Add(pts);
     }
 
-    private static void AddCircle(GeometryGroup g, List<Point[]> outlines, Point c, double r)
+    /// <summary>A water drop: stretched along its velocity when falling fast, with a highlight.</summary>
+    private static void AddDrop(GeometryGroup g, GeometryGroup shine, List<Point[]> outlines, Point c, double r, Vector v = default)
     {
-        g.Children.Add(new EllipseGeometry(c, r, r));
-        outlines.Add(EllipsePts(c, r, r));
-    }
-
-    private static Point[] EllipsePts(Point c, double rx, double ry)
-    {
+        double speed = v.Length;
+        double stretch = 1 + Math.Min(0.6, speed / 1400);
+        double rx = r / Math.Sqrt(stretch), ry = r * stretch;
+        double angle = speed > 1 ? Math.Atan2(v.X, v.Y) * 180 / Math.PI : 0;
+        var e = new EllipseGeometry(c, rx, ry) { Transform = new RotateTransform(-angle, c.X, c.Y) };
+        g.Children.Add(e);
         var pts = new Point[16];
+        double a0 = -angle * Math.PI / 180, ca = Math.Cos(a0), sa = Math.Sin(a0);
         for (int i = 0; i < 16; i++)
         {
-            double a = i * Math.PI * 2 / 16;
-            pts[i] = new Point(c.X + Math.Cos(a) * rx, c.Y + Math.Sin(a) * ry);
+            double a = i * Math.PI * 2 / 16, x = Math.Cos(a) * rx, y = Math.Sin(a) * ry;
+            pts[i] = new Point(c.X + x * ca - y * sa, c.Y + x * sa + y * ca);
         }
-        return pts;
+        outlines.Add(pts);
+        if (r > 1.2) shine.Children.Add(new EllipseGeometry(new Point(c.X - r * 0.32, c.Y - r * 0.36), r * 0.26, r * 0.2));
     }
 
     private static double Dist(Point a, Point b) => (a - b).Length;

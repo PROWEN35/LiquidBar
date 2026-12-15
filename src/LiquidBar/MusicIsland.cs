@@ -82,6 +82,7 @@ internal sealed class MusicIsland : Window
 
     private readonly Canvas _root = new() { Width = CanvasW, Height = CanvasH };
     private readonly Path _neckPath = new() { IsHitTestVisible = false };
+    private readonly Path _shinePath = new() { IsHitTestVisible = false, Fill = new SolidColorBrush(Color.FromArgb(0xE6, 255, 255, 255)) };
     private readonly Grid _card = new();
     private readonly ScaleTransform _cardScale = new(1, 1);
     private readonly RectangleGeometry _clip = new();
@@ -188,7 +189,16 @@ internal sealed class MusicIsland : Window
         neckBrush.GradientStops.Add(_neckTop);
         neckBrush.GradientStops.Add(_neckBottom);
         _neckPath.Fill = neckBrush;
+        // Sticky water: a clear body whose edge catches the light (surface tension rim).
+        var waterRim = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        waterRim.GradientStops.Add(new GradientStop(Color.FromArgb(0xC8, 255, 255, 255), 0));
+        waterRim.GradientStops.Add(new GradientStop(Color.FromArgb(0x50, 0xD8, 0xEC, 0xFF), 0.55));
+        waterRim.GradientStops.Add(new GradientStop(Color.FromArgb(0x90, 255, 255, 255), 1));
+        _neckPath.Stroke = waterRim;
+        _neckPath.StrokeThickness = 1.1;
+        _neckPath.StrokeLineJoin = PenLineJoin.Round;
         _root.Children.Add(_neckPath);
+        _root.Children.Add(_shinePath);
 
         _card.RenderTransform = _cardScale;
         _card.Clip = _clip;
@@ -613,8 +623,9 @@ internal sealed class MusicIsland : Window
         Set(_tintA, AlbumColors.WithAlpha(accent, 0x1E), 0);
         Set(_tintB, AlbumColors.WithAlpha(graphite, 0xC0), 1);
         Set(_rimBottom, Color.FromArgb(0x48, 255, 255, 255), 1);
-        Set(_neckTop, AlbumColors.WithAlpha(graphite, 0xD0), 0);
-        Set(_neckBottom, Color.FromArgb(0xA8, 0x3A, 0x3D, 0x46), 1);   // bar side: solid enough to read as the bar's glass lifting
+        // Clear water with a faint cool tint; the blur behind it does the refraction.
+        Set(_neckTop, Color.FromArgb(0x30, 0xE6, 0xF2, 0xFF), 0);
+        Set(_neckBottom, Color.FromArgb(0x46, 0xBF, 0xDD, 0xFF), 1);
         Set(_artPhA, AlbumColors.WithAlpha(accent, 0xE0), 0);
         Set(_artPhB, AlbumColors.WithAlpha(deep, 0xF0), 1);
         Set(_fillA, Color.FromArgb(0xF0, 255, 255, 255), 0);
@@ -1313,7 +1324,7 @@ internal sealed class MusicIsland : Window
             _sx.V += Math.Min(4, _ty.V / 90);
             _landArmed = false;
         }
-        if (_rebasePending && !_strand.Busy) Rebase();
+        if (_rebasePending && !_strand.Busy) { Rebase(); Layout(); }   // lay out in the same tick the window moves, so nothing flashes
         moving |= _strand.Busy || _rebasePending || (_strand.Tension > 0.01 && !_detached);
 
         if (!moving && !_dragging)
@@ -1398,6 +1409,7 @@ internal sealed class MusicIsland : Window
         if (!showStrand)
         {
             _neckPath.Data = null;
+            _shinePath.Data = null;
             return null;
         }
 
@@ -1410,9 +1422,10 @@ internal sealed class MusicIsland : Window
 
         if (_strand.Step(dt, b, t, _dragging && !_detached)) Snapped();
         double tipHalf = Math.Min(w * 0.14, 36);
-        var (geo, outlines) = _strand.Build(b, t, tipHalf, _strand.Broken ? 1 : k);
+        var (geo, shine, outlines) = _strand.Build(b, t, tipHalf, _strand.Broken ? 1 : k);
         _neckPath.Data = geo;
-        _neckPath.Opacity = Math.Clamp(_alpha.X * (_strand.Broken ? 1 : Math.Min(1, k * 1.6)), 0, 1);
+        _shinePath.Data = shine;
+        _neckPath.Opacity = _shinePath.Opacity = Math.Clamp(_alpha.X * (_strand.Broken ? 1 : Math.Min(1, k * 1.6)), 0, 1);
         return outlines;
     }
 
@@ -1541,7 +1554,7 @@ internal sealed class MusicIsland : Window
             return tile;
         }
 
-        await Run("1-slow-pull", t => t < 3.4 ? new Vector(60 * t / 3.4, -380 * t / 3.4) : null, 4.0);
+        await Run("1-slow-pull", t => t < 3.4 ? new Vector(60 * t / 3.4, -380 * t / 3.4) : null, 5.2);
         await Run("2-fast-yank", t => t < 0.12 ? new Vector(0, -260 * t / 0.12) : t < 1.0 ? new Vector(0, -260) : null, 1.5);
         await Run("3-let-go", t => t < 0.7 ? new Vector(14 * t, -110 * t / 0.7) : null, 1.8);
     }
