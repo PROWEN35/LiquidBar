@@ -17,6 +17,12 @@
   form.open { display: flex; }
   input { flex: 1; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.25); color: #fff; border-radius: 8px; padding: 4px 8px; font: inherit; font-size: 13px; outline: none; }
   #msg { font-size: 13px; color: var(--sub); }
+  .now, .days { transition: opacity .4s ease; }
+  body:not(.ready) .now, body:not(.ready) .days { opacity: 0; }
+  #empty { position: absolute; left: 18px; right: 18px; top: 58px; display: none; align-items: center; gap: 10px; color: var(--sub); font-size: 13px; }
+  body.waiting #empty { display: flex; }
+  .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.18); border-top-color: #fff; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -29,6 +35,7 @@
     <div class="days" id="days"></div>
     <form id="form"><input id="city" placeholder="City name" autocomplete="off"><button class="ghost">Save</button></form>
     <div id="msg"></div>
+    <div id="empty"><span class="spin"></span><span>Finding your location…</span></div>
   </div>
 <script>
   const CODES = {0:['☀️','Clear'],1:['🌤️','Mostly clear'],2:['⛅','Partly cloudy'],3:['☁️','Cloudy'],45:['🌫️','Fog'],48:['🌫️','Fog'],
@@ -37,24 +44,57 @@
     82:['⛈️','Violent showers'],85:['🌨️','Snow showers'],86:['🌨️','Snow showers'],95:['⛈️','Thunderstorm'],96:['⛈️','Thunderstorm'],99:['⛈️','Thunderstorm']};
   const $ = id => document.getElementById(id);
   let loc = JSON.parse(localStorage.getItem('loc') || 'null');
-  let unit = localStorage.getItem('unit') || 'C';
+  // Default to °F where that's the local convention (US and a few others), °C everywhere else.
+  const region = (() => { try { return new Intl.Locale(navigator.language).maximize().region; } catch { return ''; } })();
+  let unit = localStorage.getItem('unit') || (['US', 'LR', 'MM', 'BS', 'BZ', 'KY', 'PW'].includes(region) ? 'F' : 'C');
 
   function render(data) {
     const c = data.current, d = data.daily;
     const [icon, text] = CODES[c.weather_code] || ['🌡️', ''];
     $('icon').textContent = icon;
     $('temp').textContent = Math.round(c.temperature_2m) + '°';
-    $('desc').textContent = text + ' · feels ' + Math.round(c.apparent_temperature) + '°';
+    $('desc').textContent = text + ' · H ' + Math.round(d.temperature_2m_max[0]) + '° L ' + Math.round(d.temperature_2m_min[0]) + '°';
     $('days').innerHTML = d.time.slice(0, 4).map((t, i) => {
       const day = i === 0 ? 'Today' : new Date(t + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' });
       return `<div>${day}<b>${(CODES[d.weather_code[i]] || ['🌡️'])[0]}</b>${Math.round(d.temperature_2m_max[i])}° / ${Math.round(d.temperature_2m_min[i])}°</div>`;
     }).join('');
     $('msg').textContent = '';
+    document.body.classList.add('ready');
+  }
+
+  // First run: ask Windows for the location instead of making people type a city.
+  function locate() {
+    if (!window.LiquidBar || !LiquidBar.locate) return fail();
+    document.body.classList.add('waiting');
+    $('place').textContent = 'Locating…';
+    const watchdog = setTimeout(() => byIp(), 15000);
+    LiquidBar.on('location', m => {
+      clearTimeout(watchdog);
+      document.body.classList.remove('waiting');
+      if (!m.ok) return byIp();
+      save({ name: 'My location', lat: m.lat, lon: m.lon, auto: true });
+    });
+    function save(l) { loc = l; localStorage.setItem('loc', JSON.stringify(loc)); load(); }
+    // Wired PCs often have no Windows location fix; fall back to the city of your IP address.
+    async function byIp() {
+      try {
+        const r = await (await fetch('https://get.geojs.io/v1/ip/geo.json')).json();
+        if (!r.latitude) throw 0;
+        save({ name: [r.city, r.country_code].filter(Boolean).join(', ') || 'My location', lat: +(+r.latitude).toFixed(2), lon: +(+r.longitude).toFixed(2), auto: true });
+      } catch { fail(); }
+    }
+    LiquidBar.locate();
+    function fail() {
+      document.body.classList.remove('waiting');
+      $('place').textContent = 'Set your city';
+      $('msg').textContent = 'Location is off. Type a city instead.';
+      $('form').classList.add('open');
+    }
   }
 
   async function load() {
     $('unit').textContent = '°' + unit;
-    if (!loc) { $('form').classList.add('open'); return; }
+    if (!loc) { locate(); return; }
     $('place').textContent = loc.name;
     try {
       const u = new URL('https://api.open-meteo.com/v1/forecast');

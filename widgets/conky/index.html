@@ -9,12 +9,12 @@
          text-shadow: 0 1px 3px rgba(0,0,0,.85), 0 0 1px rgba(0,0,0,.9); padding: 10px 12px; box-sizing: border-box; }
   #clock { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 52px; font-weight: 300; line-height: 1; letter-spacing: -.02em; }
   #date { font-size: 12px; color: #a9b4c4; margin: 2px 0 10px; letter-spacing: .12em; text-transform: uppercase; }
-  h3 { margin: 10px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .14em; color: #9cc3ff; display: flex; align-items: center; gap: 8px; }
-  h3::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(156,195,255,.6), transparent); }
+  h3 { margin: 10px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .14em; color: var(--lb-accent, #9cc3ff); display: flex; align-items: center; gap: 8px; }
+  h3::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, color-mix(in srgb, var(--lb-accent, #9cc3ff) 60%, transparent), transparent); }
   .kv { display: flex; justify-content: space-between; }
   .k { color: #a9b4c4; }
   .bar { height: 3px; background: rgba(255,255,255,.15); margin: 3px 0 5px; }
-  .bar i { display: block; height: 100%; width: 0; background: #9cc3ff; box-shadow: 0 0 6px #9cc3ff; transition: width .8s; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--lb-accent, #9cc3ff); box-shadow: 0 0 6px var(--lb-accent, #9cc3ff); transition: width .8s; }
   table { width: 100%; border-collapse: collapse; }
   td { padding: 1px 0; white-space: nowrap; }
   td.n { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }

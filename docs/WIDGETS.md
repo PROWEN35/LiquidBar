@@ -32,7 +32,7 @@ Zip the folder (or its contents) and install it from **Settings → Widgets → 
 | `id` | Required. Lowercase letters, numbers, `.`, `_`, `-`. Max 64 chars. Installing a pack with an existing id replaces it. |
 | `entry` | HTML file to load, relative to the pack folder. |
 | `width`, `height` | Window size in pixels (60–1600 by 40–1200). The window is transparent, so leave a few pixels of margin for shadows. |
-| `permissions` | `"system"`: live CPU, memory, disk, network and battery stats. `"processes"`: top processes by CPU, host name and OS. `"media"`: now-playing info and play/pause/next/previous. |
+| `permissions` | `"system"`: live CPU, memory, disk, network and battery stats. `"processes"`: top processes by CPU, host name and OS. `"media"`: now-playing info and play/pause/next/previous. `"location"`: `LiquidBar.locate()` (Windows location). |
 
 ## The page
 
@@ -71,7 +71,12 @@ LiquidBar.media('playpause');       // also 'next', 'previous'
 LiquidBar.openUrl('https://example.com'); // opens in the default browser (http/https only)
 LiquidBar.resize(320, 200);               // change the window size
 LiquidBar.menu();                          // open the widget menu
+LiquidBar.locate();                        // needs "location"; answers with a 'location' message
+LiquidBar.on('location', l => {            // { ok, lat, lon } or { ok: false, error }
+});
 ```
+
+Every widget also gets the CSS variable `--lb-accent`: the taskbar tint, lifted so it reads on dark glass. It updates live when the tint changes, so `color: var(--lb-accent, #9cc3ff)` keeps a widget matched to the bar.
 
 ## Debugging
 

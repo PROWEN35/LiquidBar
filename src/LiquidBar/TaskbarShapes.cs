@@ -40,11 +40,14 @@ internal sealed class TaskbarShapes : IDisposable
         if (shape == TaskbarShape.Islands && _islands.TryGetValue(taskbar, out var found) && found.Count > 0)
         {
             double pad = Math.Round(8 * scale);
+            // Islands only need the same small gap at the screen edges as above and below;
+            // the full float margin squeezed the tray island against the clock text.
+            double edge = Math.Min(margin, gap * 2);
             var result = new List<Rect>();
             foreach (var r in found)
             {
-                double x1 = Math.Max(margin, r.Left - bounds.Left - pad);
-                double x2 = Math.Min(w - margin, r.Right - bounds.Left + pad);
+                double x1 = Math.Max(edge, r.Left - bounds.Left - pad);
+                double x2 = Math.Min(w - edge, r.Right - bounds.Left + pad);
                 if (x2 - x1 > 4) result.Add(new Rect(x1, gap, x2 - x1, h - 2 * gap));
             }
             if (result.Count > 0) return MergeOverlaps(result);

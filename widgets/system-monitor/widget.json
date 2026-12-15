@@ -1,11 +1,13 @@
 {
   "id": "system-monitor",
   "name": "System Monitor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "LiquidBar",
   "description": "Live CPU graph, memory, disk, network speed and battery.",
   "entry": "index.html",
   "width": 310,
   "height": 230,
-  "permissions": ["system"]
+  "permissions": [
+    "system"
+  ]
 }

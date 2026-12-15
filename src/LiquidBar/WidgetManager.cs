@@ -241,7 +241,7 @@ public sealed class WidgetManager
 
     // ---------- liquid merge between widgets ----------
 
-    private const double ReachDistance = 70;  // window gap (DIP) where edges start reaching
+    private const double ReachDistance = 40;  // window gap (DIP) where edges start reaching
     private const double SnapDistance = 14;   // window gap (DIP) that snaps on drop
     private const double MinOverlap = 30;     // shared edge length needed to interact
     private readonly Dictionary<WidgetWindow, string> _glassState = new();
@@ -442,6 +442,35 @@ public sealed class WidgetManager
         await Shot("1-apart", 120);
         await Shot("2-reaching", 10);
         await Shot("3-merged", 0);
+    }
+
+    /// <summary>Accent colour shared with every widget as the CSS variable --lb-accent.</summary>
+    public static string Accent { get; private set; } = "#9CC3FF";
+
+    /// <summary>Tie widgets to the taskbar: pass the taskbar tint; it is lifted so it stays readable on dark glass.</summary>
+    public void SetAccent(string tintHex)
+    {
+        string hex = ReadableAccent(tintHex);
+        if (hex == Accent) return;
+        Accent = hex;
+        string json = JsonSerializer.Serialize(new { type = "theme", accent = hex });
+        foreach (var w in _windows.Values) w.Post(json);
+    }
+
+    private static string ReadableAccent(string hex)
+    {
+        try
+        {
+            var c = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
+            double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+            double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+            if (max - min < 0.08) return "#9CC3FF";          // grey/black/white tint: keep the default ice blue
+            double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            double lift = lum < 0.45 ? (0.45 - lum) / 0.55 * 0.8 : 0;   // blend toward white when dark
+            byte L(double v) => (byte)Math.Round(255 * (v + (1 - v) * lift));
+            return $"#{L(r):X2}{L(g):X2}{L(b):X2}";
+        }
+        catch { return "#9CC3FF"; }
     }
 
     public bool AnyWants(string permission) => _windows.Values.Any(w => w.Manifest.Wants(permission));

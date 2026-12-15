@@ -8,18 +8,24 @@
   #cpu { font-size: 30px; font-weight: 600; }
   canvas { width: 100%; height: 52px; display: block; margin: 4px 0 10px; }
   .row { display: grid; grid-template-columns: 62px 1fr 92px; align-items: center; gap: 8px; margin: 5px 0; font-size: 13px; }
-  .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.14); overflow: hidden; }
-  .bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, #9cc3ff, #c39cff); transition: width .6s ease; }
-  .val { text-align: right; color: var(--sub); }
+  .row.wide { grid-template-columns: 62px 1fr; }
+  .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: 3px;
+           background: linear-gradient(90deg, color-mix(in srgb, var(--lb-accent, #9cc3ff) 70%, #fff), var(--lb-accent, #9cc3ff));
+           box-shadow: 0 0 8px color-mix(in srgb, var(--lb-accent, #9cc3ff) 60%, transparent); transition: width .6s ease; }
+  .val { text-align: right; color: var(--sub); white-space: nowrap; }
+  .net b { font-weight: 500; color: var(--text); }
+  .net span { color: var(--faint); margin: 0 2px 0 8px; }
+  #peak { font-size: 11px; color: var(--faint); margin-left: 8px; }
 </style>
 </head>
 <body>
   <div class="glass">
-    <div class="top"><span class="label">CPU</span><span id="cpu" class="tabular">–</span></div>
+    <div class="top"><span><span class="label">CPU</span><span id="peak" class="tabular"></span></span><span id="cpu" class="tabular">–</span></div>
     <canvas id="graph"></canvas>
     <div class="row"><span>Memory</span><div class="bar"><i id="memBar"></i></div><span id="mem" class="val tabular">–</span></div>
     <div class="row"><span>Disk</span><div class="bar"><i id="diskBar"></i></div><span id="disk" class="val tabular">–</span></div>
-    <div class="row"><span>Network</span><span></span><span id="net" class="val tabular">–</span></div>
+    <div class="row wide"><span>Network</span><span id="net" class="val net tabular">–</span></div>
     <div class="row" id="batRow" style="display:none"><span>Battery</span><div class="bar"><i id="batBar"></i></div><span id="bat" class="val tabular">–</span></div>
   </div>
 <script>
@@ -27,7 +33,9 @@
   const canvas = document.getElementById('graph');
   const ctx = canvas.getContext('2d');
   const gb = b => (b / 1073741824).toFixed(1);
-  const speed = bps => bps > 1048576 ? (bps / 1048576).toFixed(1) + ' MB/s' : (bps / 1024).toFixed(0) + ' KB/s';
+  const speed = bps => bps >= 1048576 ? (bps / 1048576).toFixed(1) + ' MB/s' : bps >= 1024 ? Math.round(bps / 1024) + ' KB/s' : Math.round(bps) + ' B/s';
+  const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--lb-accent').trim() || '#9cc3ff';
+  const rgba = (hex, a) => { const n = parseInt(hex.replace('#', ''), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
 
   function draw() {
     const dpr = window.devicePixelRatio || 1;
@@ -35,20 +43,31 @@
     canvas.width = w * dpr; canvas.height = h * dpr;
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
+    // Scale to the recent peak (at least 25%) so an idle CPU still shows its shape.
+    const top = Math.min(100, Math.max(25, Math.max(...history) * 1.25));
+    const a = accent();
+    ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
+    for (const f of [0.25, 0.5, 0.75]) { ctx.beginPath(); ctx.moveTo(0, Math.round(h * f) + .5); ctx.lineTo(w, Math.round(h * f) + .5); ctx.stroke(); }
     const step = w / (history.length - 1);
+    const pts = history.map((v, i) => [i * step, h - 2 - (v / top) * (h - 6)]);
     ctx.beginPath();
-    history.forEach((v, i) => {
-      const x = i * step, y = h - 2 - (v / 100) * (h - 4);
-      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-    });
-    ctx.strokeStyle = 'rgba(200,220,255,.95)'; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) {          // smooth curve through the samples
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], mx = (x0 + x1) / 2;
+      ctx.bezierCurveTo(mx, y0, mx, y1, x1, y1);
+    }
+    ctx.strokeStyle = a; ctx.lineWidth = 1.8; ctx.shadowColor = a; ctx.shadowBlur = 6; ctx.stroke(); ctx.shadowBlur = 0;
     ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, 'rgba(156,195,255,.45)'); g.addColorStop(1, 'rgba(156,195,255,0)');
+    g.addColorStop(0, rgba(a, .38)); g.addColorStop(1, rgba(a, 0));
     ctx.fillStyle = g; ctx.fill();
+    const [lx, ly] = pts[pts.length - 1];
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(lx - 2, ly, 2.5, 0, Math.PI * 2); ctx.fill();
   }
 
+  let first = true;
   function update(s) {
+    if (first) { history.fill(s.cpu); first = false; }   // start level instead of a flat zero line
     history.push(s.cpu); history.shift();
     document.getElementById('cpu').textContent = Math.round(s.cpu) + '%';
     document.getElementById('memBar').style.width = s.memPercent + '%';
@@ -56,7 +75,8 @@
     const diskUsed = s.disk.totalGb ? 100 * (1 - s.disk.freeGb / s.disk.totalGb) : 0;
     document.getElementById('diskBar').style.width = diskUsed + '%';
     document.getElementById('disk').textContent = Math.round(s.disk.freeGb) + ' GB free';
-    document.getElementById('net').textContent = '↓ ' + speed(s.net.downBps) + '  ↑ ' + speed(s.net.upBps);
+    document.getElementById('net').innerHTML = '<span>↓</span><b>' + speed(s.net.downBps) + '</b><span>↑</span><b>' + speed(s.net.upBps) + '</b>';
+    document.getElementById('peak').textContent = 'peak ' + Math.round(Math.max(...history)) + '%';
     if (s.battery.present) {
       document.getElementById('batRow').style.display = '';
       document.getElementById('batBar').style.width = s.battery.percent + '%';

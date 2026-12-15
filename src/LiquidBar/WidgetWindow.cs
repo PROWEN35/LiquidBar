@@ -144,6 +144,13 @@ internal sealed class WidgetWindow : Window
                 e.Handled = true;
                 OpenExternal(e.Uri);
             };
+            core.PermissionRequested += (_, e) =>
+            {
+                // Widgets never show browser permission prompts. Location is granted only to
+                // packs that list "location" in their manifest (the Weather widget).
+                e.State = e.PermissionKind == CoreWebView2PermissionKind.Geolocation && Manifest.Wants("location")
+                    ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+            };
             core.WebMessageReceived += OnMessage;
             core.Navigate($"https://{_host}/{Manifest.Entry.Replace('\\', '/')}");
         }
@@ -163,6 +170,9 @@ internal sealed class WidgetWindow : Window
   const wv = window.chrome && window.chrome.webview;
   if (!wv) return;
   const subs = {};
+  const setAccent = a => document.documentElement && document.documentElement.style.setProperty('--lb-accent', a);
+  setAccent(" + JsonSerializer.Serialize(WidgetManager.Accent) + @");
+  document.addEventListener('DOMContentLoaded', () => setAccent(" + JsonSerializer.Serialize(WidgetManager.Accent) + @"));
   window.LiquidBar = {
     widgetId: " + id + @",
     on(type, cb) { (subs[type] = subs[type] || []).push(cb); },
@@ -170,10 +180,12 @@ internal sealed class WidgetWindow : Window
     resize(width, height) { wv.postMessage({ type: 'resize', width: +width, height: +height }); },
     menu() { wv.postMessage({ type: 'menu' }); },
     media(action) { wv.postMessage({ type: 'media', action: String(action) }); },
-    setVolume(value) { wv.postMessage({ type: 'volume', value: +value }); }
+    setVolume(value) { wv.postMessage({ type: 'volume', value: +value }); },
+    locate() { wv.postMessage({ type: 'locate' }); }
   };
   wv.addEventListener('message', e => {
     const m = e.data; if (!m || !m.type) return;
+    if (m.type === 'theme' && m.accent) setAccent(m.accent);
     (subs[m.type] || []).forEach(f => { try { f(m); } catch (err) { console.error(err); } });
   });
   document.addEventListener('mousedown', e => {
@@ -198,6 +210,7 @@ internal sealed class WidgetWindow : Window
     html[data-sq-br] .glass { border-bottom-right-radius: 0; }
     .lb-reach { position: absolute; pointer-events: none; opacity: 0; z-index: 5;
                 background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.03)), rgba(24,26,32,.62);
+                border: 1px solid rgba(255,255,255,.14); box-sizing: border-box;
                 transition: opacity .18s ease; }`;
   const sides = ['l', 'r', 't', 'b'];
   const blobs = {};
@@ -272,6 +285,26 @@ internal sealed class WidgetWindow : Window
         return ms.ToArray();
     }
 
+    /// <summary>Windows location for widgets that asked for it. WebView2's own geolocation hangs in unpackaged apps.</summary>
+    private async Task LocateAsync()
+    {
+        object reply;
+        try
+        {
+            var access = await Windows.Devices.Geolocation.Geolocator.RequestAccessAsync();
+            if (access != Windows.Devices.Geolocation.GeolocationAccessStatus.Allowed) throw new InvalidOperationException("denied");
+            var g = new Windows.Devices.Geolocation.Geolocator { DesiredAccuracy = Windows.Devices.Geolocation.PositionAccuracy.Default };
+            var pos = await g.GetGeopositionAsync(TimeSpan.FromHours(6), TimeSpan.FromSeconds(10));
+            var p = pos.Coordinate.Point.Position;
+            reply = new { type = "location", ok = true, lat = Math.Round(p.Latitude, 3), lon = Math.Round(p.Longitude, 3) };
+        }
+        catch (Exception ex)
+        {
+            reply = new { type = "location", ok = false, error = ex.Message };
+        }
+        await Dispatcher.InvokeAsync(() => Post(JsonSerializer.Serialize(reply)));
+    }
+
     public void Post(string json)
     {
         try { _web.CoreWebView2?.PostWebMessageAsJson(json); } catch { }
@@ -307,6 +340,9 @@ internal sealed class WidgetWindow : Window
                 case "volume":
                     if (Manifest.Wants("media") && root.TryGetProperty("value", out var vol) && vol.TryGetDouble(out var level))
                         AudioVolume.Set((float)Math.Clamp(level, 0, 1));
+                    break;
+                case "locate":
+                    if (Manifest.Wants("location")) _ = LocateAsync();
                     break;
                 case "openUrl":
                     if (root.TryGetProperty("url", out var u)) OpenExternal(u.GetString());
