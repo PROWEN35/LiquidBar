@@ -1,12 +1,12 @@
 {
   "id": "weather",
   "name": "Weather",
-  "version": "1.2.2",
+  "version": "2.0.1",
   "author": "LiquidBar",
-  "description": "Current weather and 4-day forecast from Open-Meteo. Finds your location automatically (Windows location, or your IP address's city via geojs.io), or type a city. No account or API key.",
+  "description": "Weather card styled like the Windows 11 widget: now, the next 5 hours and 5 days with rain chances, from Open-Meteo. Finds your location automatically (Windows location, or your IP address's city via geojs.io). No account or API key.",
   "entry": "index.html",
-  "width": 320,
-  "height": 210,
+  "width": 316,
+  "height": 430,
   "permissions": [
     "location"
   ]

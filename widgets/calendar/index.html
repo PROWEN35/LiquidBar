@@ -4,47 +4,95 @@
 <meta charset="utf-8">
 <link rel="stylesheet" href="glass.css">
 <style>
-  .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-  #title { font-size: 17px; font-weight: 600; }
-  .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; text-align: center; font-size: 13px; }
-  .dow { color: var(--faint); font-size: 11px; padding-bottom: 4px; }
-  .d { padding: 5px 0; border-radius: 8px; }
-  .d.other { color: rgba(255,255,255,.3); }
-  .d.today { background: rgba(255,255,255,.9); color: #1a1d26; font-weight: 600; text-shadow: none; }
+  /* Modeled on the Windows 11 calendar flyout (Win+N). */
+  .glass {
+    border-radius: 8px; padding: 0;
+    background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0)), rgba(36, 36, 38, .92);
+    border: 1px solid rgba(255,255,255,.08);
+    box-shadow: 0 8px 28px rgba(0,0,0,.35);
+    display: flex; flex-direction: column;
+  }
+  .top { display: flex; align-items: center; height: 50px; padding: 0 12px 0 16px; border-bottom: 1px solid rgba(255,255,255,.07);
+         background: rgba(255,255,255,.025); }
+  #today { flex: 1; font-size: 14px; cursor: pointer; }
+  .body { padding: 6px 12px 10px; flex: 1; display: flex; flex-direction: column; }
+  .month { display: flex; align-items: center; height: 44px; padding-left: 4px; }
+  #title { flex: 1; font-size: 14px; font-weight: 600; }
+  .nav { width: 32px; height: 30px; border: 0; border-radius: 4px; background: transparent; color: var(--sub); cursor: pointer;
+         display: grid; place-items: center; transition: background-color 120ms ease, color 120ms ease; }
+  .nav:hover { background: rgba(255,255,255,.07); color: var(--text); }
+  .nav:active { background: rgba(255,255,255,.04); }
+  .nav svg { width: 10px; height: 10px; }
+
+  .grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; text-align: center; flex: 1; align-content: start; }
+  .dow { font-size: 12px; font-weight: 600; height: 34px; line-height: 34px; }
+  .d { position: relative; height: 46px; display: grid; place-items: center; font-size: 14px; cursor: default; }
+  .d span { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+            transition: background-color 120ms ease, transform 160ms cubic-bezier(.23,1,.32,1); }
+  .d:hover span { background: rgba(255,255,255,.07); }
+  .d:active span { transform: scale(.94); }
+  .d.other { color: rgba(255,255,255,.42); }
+  .d.today span { background: var(--lb-accent, #4cc2ff); color: #111; font-weight: 600; }
+  .d.today:hover span { background: color-mix(in srgb, var(--lb-accent, #4cc2ff) 88%, #fff); }
+
+  /* Month change slides the grid like the flyout does. */
+  .grid.up { animation: up 220ms cubic-bezier(.23,1,.32,1); }
+  .grid.down { animation: down 220ms cubic-bezier(.23,1,.32,1); }
+  @keyframes up { from { opacity: 0; transform: translateY(14px); } }
+  @keyframes down { from { opacity: 0; transform: translateY(-14px); } }
 </style>
 </head>
 <body>
   <div class="glass">
-    <div class="head">
-      <button class="ghost" id="prev">‹</button>
-      <span id="title"></span>
-      <button class="ghost" id="next">›</button>
+    <div class="top"><span id="today" data-no-drag title="Go to today"></span></div>
+    <div class="body">
+      <div class="month">
+        <span id="title"></span>
+        <button class="nav" id="prev" title="Previous month"><svg viewBox="0 0 10 10"><path d="M5 2.2L9 7.6H1z" fill="currentColor"/></svg></button>
+        <button class="nav" id="next" title="Next month"><svg viewBox="0 0 10 10"><path d="M5 7.8L1 2.4h8z" fill="currentColor"/></svg></button>
+      </div>
+      <div class="grid" id="grid"></div>
     </div>
-    <div class="grid" id="grid"></div>
   </div>
 <script>
+  // First day of the week from the locale (Sunday in the US, Monday in most of Europe).
+  const firstDay = (() => {
+    try { const w = new Intl.Locale(navigator.language).maximize().weekInfo || new Intl.Locale(navigator.language).getWeekInfo?.(); if (w) return w.firstDay % 7; } catch {}
+    return /-(US|CA|MX|BR|JP|KR|TW|PH|IL|SA|IN|ZA|AU)$/i.test(navigator.language) || navigator.language === 'en' ? 0 : 1;
+  })();
   let view = new Date(); view.setDate(1);
-  function render() {
+
+  function render(dir) {
     const today = new Date();
+    document.getElementById('today').textContent = today.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
     const y = view.getFullYear(), m = view.getMonth();
     document.getElementById('title').textContent = view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-    const firstDow = (new Date(y, m, 1).getDay() + 6) % 7; // Monday first
-    const start = new Date(y, m, 1 - firstDow);
-    const names = [...Array(7)].map((_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
+    const lead = (new Date(y, m, 1).getDay() - firstDay + 7) % 7;
+    const start = new Date(y, m, 1 - lead);
+    const names = [...Array(7)].map((_, i) => {
+      const n = new Date(2023, 0, 1 + ((firstDay + i) % 7)).toLocaleDateString(undefined, { weekday: 'short' });
+      return n.slice(0, 2);
+    });
     let html = names.map(n => `<div class="dow">${n}</div>`).join('');
     for (let i = 0; i < 42; i++) {
       const d = new Date(start); d.setDate(start.getDate() + i);
       const cls = ['d'];
       if (d.getMonth() !== m) cls.push('other');
       if (d.toDateString() === today.toDateString()) cls.push('today');
-      html += `<div class="${cls.join(' ')}">${d.getDate()}</div>`;
+      const label = d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+      html += `<div class="${cls.join(' ')}" title="${label}"><span>${d.getDate()}</span></div>`;
     }
-    document.getElementById('grid').innerHTML = html;
+    const grid = document.getElementById('grid');
+    grid.innerHTML = html;
+    grid.classList.remove('up', 'down');
+    if (dir) { void grid.offsetWidth; grid.classList.add(dir); }
   }
-  document.getElementById('prev').onclick = () => { view.setMonth(view.getMonth() - 1); render(); };
-  document.getElementById('next').onclick = () => { view.setMonth(view.getMonth() + 1); render(); };
+  document.getElementById('prev').onclick = () => { view.setMonth(view.getMonth() - 1); render('down'); };
+  document.getElementById('next').onclick = () => { view.setMonth(view.getMonth() + 1); render('up'); };
+  document.getElementById('today').onclick = () => { view = new Date(); view.setDate(1); render(); };
+  addEventListener('wheel', e => { view.setMonth(view.getMonth() + (e.deltaY > 0 ? 1 : -1)); render(e.deltaY > 0 ? 'up' : 'down'); }, { passive: true });
   render();
-  setInterval(render, 60 * 1000);
+  setInterval(() => render(), 60 * 1000);
 </script>
 </body>
 </html>

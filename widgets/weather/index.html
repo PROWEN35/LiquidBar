@@ -4,116 +4,224 @@
 <meta charset="utf-8">
 <link rel="stylesheet" href="glass.css">
 <style>
-  .head { display: flex; justify-content: space-between; align-items: center; }
-  #place { font-size: 14px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
-  .now { display: flex; align-items: center; gap: 12px; margin: 6px 0 10px; }
-  #icon { font-size: 40px; line-height: 1; }
-  #temp { font-size: 44px; font-weight: 600; line-height: 1; }
-  #desc { font-size: 13px; color: var(--sub); }
-  .days { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; font-size: 12px; }
-  .days div { background: rgba(255,255,255,.08); border-radius: 10px; padding: 5px 0; }
-  .days b { display: block; font-size: 18px; font-weight: 400; margin: 2px 0; }
-  form { display: none; gap: 6px; margin-top: 8px; }
-  form.open { display: flex; }
-  input { flex: 1; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.25); color: #fff; border-radius: 8px; padding: 4px 8px; font: inherit; font-size: 13px; outline: none; }
-  #msg { font-size: 13px; color: var(--sub); }
-  .now, .days { transition: opacity .4s ease; }
-  body:not(.ready) .now, body:not(.ready) .days { opacity: 0; }
-  #empty { position: absolute; left: 18px; right: 18px; top: 58px; display: none; align-items: center; gap: 10px; color: var(--sub); font-size: 13px; }
+  /* Windows 11 widget card: dark Mica-style surface, 8px corners, Segoe UI Variable. */
+  .glass {
+    border-radius: 8px; padding: 14px 14px 10px;
+    background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,0)), rgba(36, 36, 38, .92);
+    border: 1px solid rgba(255,255,255,.08);
+    box-shadow: 0 8px 28px rgba(0,0,0,.35);
+    display: flex; flex-direction: column;
+  }
+  .head { display: flex; align-items: center; gap: 8px; height: 24px; }
+  .head svg { width: 16px; height: 16px; flex: none; display: block; }
+  #place { flex: 1; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .more { width: 28px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--sub);
+          font: 600 14px/1 "Segoe UI"; letter-spacing: 1px; cursor: pointer; transition: background-color 120ms ease; }
+  .more:hover { background: rgba(255,255,255,.07); }
+  .more:active { background: rgba(255,255,255,.04); }
+
+  .now { display: flex; align-items: center; margin: 14px 2px 18px; }
+  .now svg { width: 56px; height: 56px; flex: none; display: block; }
+  #temp { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 26px; font-weight: 600; margin-left: 14px; line-height: 1; }
+  #temp sup { font-size: 11px; font-weight: 400; color: var(--sub); vertical-align: top; position: relative; top: 1px; margin-left: 1px; }
+  .cond { margin-left: auto; text-align: right; font-size: 13px; font-weight: 600; line-height: 1.4; }
+
+  .hours { display: grid; grid-template-columns: repeat(5, 1fr); background: rgba(255,255,255,.045); border-radius: 6px;
+           padding: 10px 4px 8px; text-align: center; font-size: 12px; font-weight: 600; }
+  .hours div { display: grid; gap: 7px; }
+  .rain { display: inline-flex; align-items: center; justify-content: center; gap: 3px; font-size: 11px; font-weight: 400; color: var(--sub); }
+  .rain svg { width: 8px; height: 10px; }
+
+  .days { display: grid; grid-template-columns: repeat(5, 1fr); text-align: center; font-size: 12px; margin-top: 18px; }
+  .days div { display: grid; justify-items: center; gap: 5px; }
+  .days .name { font-weight: 600; }
+  .days .ic svg { width: 28px; height: 28px; display: block; margin: 2px 0; }
+  .days .hi { font-weight: 600; }
+  .days .lo { color: var(--sub); }
+
+  .link { margin-top: auto; padding-top: 10px; text-align: center; font-size: 12px; color: #6cb8ff; cursor: pointer; }
+  .link:hover { text-decoration: underline; }
+
+  body:not(.ready) .now, body:not(.ready) .hours, body:not(.ready) .days, body:not(.ready) .link { opacity: 0; }
+  .now, .hours, .days, .link { transition: opacity .35s ease; }
+
+  #empty { position: absolute; inset: 48px 16px auto; display: none; align-items: center; gap: 10px; color: var(--sub); font-size: 13px; }
   body.waiting #empty { display: flex; }
   .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.18); border-top-color: #fff; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* "···" menu and the change-location box, like the Windows widget menu. */
+  #menu { position: absolute; top: 40px; right: 12px; z-index: 10; min-width: 186px; padding: 4px; border-radius: 8px;
+          background: rgba(44,44,46,.98); border: 1px solid rgba(255,255,255,.1); box-shadow: 0 8px 24px rgba(0,0,0,.45);
+          transform-origin: top right; transform: scale(.96); opacity: 0; pointer-events: none;
+          transition: opacity 120ms ease, transform 160ms cubic-bezier(.23,1,.32,1); }
+  #menu.open { opacity: 1; transform: none; pointer-events: auto; }
+  #menu button { display: block; width: 100%; text-align: left; padding: 7px 10px; border: 0; border-radius: 4px; background: none;
+                 color: var(--text); font: 13px "Segoe UI Variable Text", "Segoe UI"; cursor: pointer; }
+  #menu button:hover { background: rgba(255,255,255,.07); }
+  form { display: none; position: absolute; left: 14px; right: 14px; top: 44px; z-index: 9; gap: 6px; }
+  form.open { display: flex; }
+  input { flex: 1; min-width: 0; background: rgba(0,0,0,.3); border: 1px solid rgba(255,255,255,.14); border-bottom-color: #6cb8ff;
+          color: #fff; border-radius: 4px; padding: 6px 9px; font: 13px "Segoe UI"; outline: none; }
+  form button { border: 0; border-radius: 4px; padding: 0 12px; background: #6cb8ff; color: #0b1a2a; font: 600 13px "Segoe UI"; cursor: pointer; }
+  #msg { position: absolute; left: 16px; right: 16px; top: 84px; font-size: 12px; color: var(--sub); }
 </style>
 </head>
 <body>
   <div class="glass">
-    <div class="head">
-      <span id="place">Set your city</span>
-      <span><button class="ghost" id="unit">°C</button> <button class="ghost" id="edit">City</button></span>
+    <div class="head"><span id="smallIcon"></span><span id="place">Weather</span><button class="more" id="more" title="More options">···</button></div>
+    <div class="now">
+      <span id="bigIcon"></span>
+      <div id="temp" class="tabular">–</div>
+      <div class="cond"><div id="desc"></div><div id="hilo" class="tabular"></div></div>
     </div>
-    <div class="now"><span id="icon">⛅</span><div><div id="temp" class="tabular">–</div><div id="desc"></div></div></div>
-    <div class="days" id="days"></div>
-    <form id="form"><input id="city" placeholder="City name" autocomplete="off"><button class="ghost">Save</button></form>
+    <div class="hours tabular" id="hours"></div>
+    <div class="days tabular" id="days"></div>
+    <div class="link" id="full" data-no-drag>See full forecast</div>
+    <div id="menu">
+      <button id="unit"></button>
+      <button id="edit">Change location</button>
+      <button id="auto">Use my location</button>
+    </div>
+    <form id="form"><input id="city" placeholder="Search for a city" autocomplete="off"><button>Save</button></form>
     <div id="msg"></div>
     <div id="empty"><span class="spin"></span><span>Finding your location…</span></div>
   </div>
 <script>
-  const CODES = {0:['☀️','Clear'],1:['🌤️','Mostly clear'],2:['⛅','Partly cloudy'],3:['☁️','Cloudy'],45:['🌫️','Fog'],48:['🌫️','Fog'],
-    51:['🌦️','Drizzle'],53:['🌦️','Drizzle'],55:['🌦️','Drizzle'],61:['🌧️','Rain'],63:['🌧️','Rain'],65:['🌧️','Heavy rain'],
-    71:['🌨️','Snow'],73:['🌨️','Snow'],75:['❄️','Heavy snow'],77:['🌨️','Snow grains'],80:['🌦️','Showers'],81:['🌧️','Showers'],
-    82:['⛈️','Violent showers'],85:['🌨️','Snow showers'],86:['🌨️','Snow showers'],95:['⛈️','Thunderstorm'],96:['⛈️','Thunderstorm'],99:['⛈️','Thunderstorm']};
+  // ---------------------------------------------------------------- icons
+  // Fluent-style weather glyphs drawn in SVG (soft gradients, no image files).
+  // Gradient ids are made unique per glyph so many icons can live on one page.
+  let gid = 0;
+  function glyph(code, day = true) {
+    const k = 'g' + (gid++);
+    const defs = `<defs>
+      <radialGradient id="${k}s" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#ffd36b"/><stop offset=".6" stop-color="#ffa41b"/><stop offset="1" stop-color="#f57c00"/></radialGradient>
+      <radialGradient id="${k}g"><stop offset=".55" stop-color="#ffb300" stop-opacity=".35"/><stop offset="1" stop-color="#ffb300" stop-opacity="0"/></radialGradient>
+      <linearGradient id="${k}c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#bfd0e6"/></linearGradient>
+      <linearGradient id="${k}d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9c3d1"/><stop offset="1" stop-color="#6f7c8f"/></linearGradient>
+      <linearGradient id="${k}m" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff3c4"/><stop offset="1" stop-color="#e8c869"/></linearGradient>
+      <linearGradient id="${k}r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc4ff"/><stop offset="1" stop-color="#2f8cff"/></linearGradient></defs>`;
+    const sun = (cx, cy, r) => `<circle cx="${cx}" cy="${cy}" r="${r * 1.45}" fill="url(#${k}g)"/><circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#${k}s)"/>`;
+    const moon = (cx, cy, r) => `<path d="M${cx + r * .35} ${cy - r} a${r} ${r} 0 1 0 ${r * .65} ${r * 1.55} a${r * .85} ${r * .85} 0 0 1 -${r * .65} -${r * 1.55}z" fill="url(#${k}m)"/>`;
+    const cloud = (f = 'c', dx = 0, dy = 0, s = 1) =>
+      `<path transform="translate(${dx} ${dy}) scale(${s})" d="M18 50h28a12 12 0 0 0 1.5-23.9A16 16 0 0 0 17 28.5 10.8 10.8 0 0 0 18 50z" fill="url(#${k}${f})"/>`;
+    const drops = n => [...Array(n)].map((_, i) => `<path d="M${24 + i * 9} 50l-3 8" stroke="url(#${k}r)" stroke-width="3.4" stroke-linecap="round"/>`).join('');
+    const flakes = n => [...Array(n)].map((_, i) => `<circle cx="${23 + i * 9}" cy="${53 + (i % 2) * 5}" r="2.7" fill="#e8f3ff"/>`).join('');
+    const sky = day ? sun(44, 20, 12) : moon(42, 17, 11);
+    let body;
+    if (code === 0) body = day ? sun(32, 32, 19) : moon(30, 30, 18);
+    else if (code === 1 || code === 2) body = (day ? sun(40, 24, 15) : moon(38, 20, 13)) + cloud('c', code === 1 ? 2 : -3, code === 1 ? 12 : 6, code === 1 ? .75 : .95);
+    else if (code === 3) body = cloud('d', 10, -8, .7) + cloud();
+    else if (code === 45 || code === 48) body = cloud('d', 0, -8) + [46, 53, 60].map((y, i) => `<path d="M${10 + i * 4} ${y}h${40 - i * 6}" stroke="#d6dde8" stroke-width="3.4" stroke-linecap="round"/>`).join('');
+    else if (code >= 51 && code <= 67) body = cloud('c', 0, -8) + drops(code >= 63 ? 3 : 2);
+    else if ((code >= 71 && code <= 77) || code === 85 || code === 86) body = cloud('c', 0, -8) + flakes(3);
+    else if (code >= 80 && code <= 82) body = sky + cloud('c', -4, -6, .95) + drops(2);
+    else if (code >= 95) body = cloud('d', 0, -8) + `<path d="M34 42l-8 12h7l-4 10 12-15h-7l4-7z" fill="#ffc52e"/>`;
+    else body = cloud();
+    return `<svg viewBox="0 0 64 64">${defs}${body}</svg>`;
+  }
+  const DROP = `<svg viewBox="0 0 8 10"><path d="M4 0C4 0 0 4.6 0 6.6A4 4 0 0 0 8 6.6C8 4.6 4 0 4 0z" fill="#4aa8ff"/></svg>`;
+  const NAMES = {0:'Clear',1:'Mostly sunny',2:'Partly sunny',3:'Cloudy',45:'Fog',48:'Fog',51:'Light drizzle',53:'Drizzle',55:'Drizzle',56:'Freezing drizzle',57:'Freezing drizzle',
+    61:'Light rain',63:'Rain',65:'Heavy rain',66:'Freezing rain',67:'Freezing rain',71:'Light snow',73:'Snow',75:'Heavy snow',77:'Snow grains',
+    80:'Showers',81:'Showers',82:'Heavy showers',85:'Snow showers',86:'Snow showers',95:'Thunderstorms',96:'Thunderstorms',99:'Thunderstorms'};
+  const nameOf = (code, day) => code === 0 ? (day ? 'Sunny' : 'Clear') : code === 1 && !day ? 'Mostly clear' : code === 2 && !day ? 'Partly cloudy' : NAMES[code] || '';
+
+  // ---------------------------------------------------------------- data
   const $ = id => document.getElementById(id);
   let loc = JSON.parse(localStorage.getItem('loc') || 'null');
-  // Default to °F where that's the local convention (US and a few others), °C everywhere else.
   const region = (() => { try { return new Intl.Locale(navigator.language).maximize().region; } catch { return ''; } })();
   let unit = localStorage.getItem('unit') || (['US', 'LR', 'MM', 'BS', 'BZ', 'KY', 'PW'].includes(region) ? 'F' : 'C');
 
   function render(data) {
-    const c = data.current, d = data.daily;
-    const [icon, text] = CODES[c.weather_code] || ['🌡️', ''];
-    $('icon').textContent = icon;
-    $('temp').textContent = Math.round(c.temperature_2m) + '°';
-    $('desc').textContent = text + ' · H ' + Math.round(d.temperature_2m_max[0]) + '° L ' + Math.round(d.temperature_2m_min[0]) + '°';
-    $('days').innerHTML = d.time.slice(0, 4).map((t, i) => {
-      const day = i === 0 ? 'Today' : new Date(t + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' });
-      return `<div>${day}<b>${(CODES[d.weather_code[i]] || ['🌡️'])[0]}</b>${Math.round(d.temperature_2m_max[i])}° / ${Math.round(d.temperature_2m_min[i])}°</div>`;
+    const c = data.current, d = data.daily, h = data.hourly;
+    const day = c.is_day === 1;
+    $('smallIcon').innerHTML = glyph(c.weather_code, day);
+    $('bigIcon').innerHTML = glyph(c.weather_code, day);
+    $('temp').innerHTML = Math.round(c.temperature_2m) + '<sup>°' + unit + '</sup>';
+    $('desc').textContent = nameOf(c.weather_code, day);
+    $('hilo').textContent = Math.round(d.temperature_2m_max[0]) + '° / ' + Math.round(d.temperature_2m_min[0]) + '°';
+
+    // The next five whole hours, like the Windows card.
+    const now = Date.now();
+    const idx = h.time.map((_, i) => i).filter(i => new Date(h.time[i]).getTime() > now).slice(0, 5);
+    $('hours').innerHTML = idx.map(i => {
+      const label = new Date(h.time[i]).toLocaleTimeString(undefined, { hour: 'numeric' });
+      return `<div><span>${label}</span><span>${Math.round(h.temperature_2m[i])}°</span><span class="rain">${DROP}${h.precipitation_probability[i] ?? 0}%</span></div>`;
+    }).join('');
+
+    $('days').innerHTML = d.time.slice(1, 6).map((t, j) => {
+      const i = j + 1;
+      const name = new Date(t + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' });
+      return `<div><span class="name">${name}</span><span class="ic">${glyph(d.weather_code[i], true)}</span><span class="hi">${Math.round(d.temperature_2m_max[i])}°</span>` +
+             `<span class="lo">${Math.round(d.temperature_2m_min[i])}°</span><span class="rain">${DROP}${d.precipitation_probability_max[i] ?? 0}%</span></div>`;
     }).join('');
     $('msg').textContent = '';
     document.body.classList.add('ready');
   }
 
-  // First run: ask Windows for the location instead of making people type a city.
-  function locate() {
-    if (!window.LiquidBar || !LiquidBar.locate) return fail();
-    document.body.classList.add('waiting');
-    $('place').textContent = 'Locating…';
-    const watchdog = setTimeout(() => byIp(), 15000);
-    LiquidBar.on('location', m => {
-      clearTimeout(watchdog);
-      document.body.classList.remove('waiting');
-      if (!m.ok) return byIp();
-      save({ name: 'My location', lat: m.lat, lon: m.lon, auto: true });
-    });
-    function save(l) { loc = l; localStorage.setItem('loc', JSON.stringify(loc)); load(); }
-    // Wired PCs often have no Windows location fix; fall back to the city of your IP address.
-    async function byIp() {
-      try {
-        const r = await (await fetch('https://get.geojs.io/v1/ip/geo.json')).json();
-        if (!r.latitude) throw 0;
-        save({ name: [r.city, r.country_code].filter(Boolean).join(', ') || 'My location', lat: +(+r.latitude).toFixed(2), lon: +(+r.longitude).toFixed(2), auto: true });
-      } catch { fail(); }
-    }
-    LiquidBar.locate();
-    function fail() {
-      document.body.classList.remove('waiting');
-      $('place').textContent = 'Set your city';
-      $('msg').textContent = 'Location is off. Type a city instead.';
-      $('form').classList.add('open');
-    }
-  }
-
   async function load() {
-    $('unit').textContent = '°' + unit;
+    $('unit').textContent = unit === 'F' ? 'Show in Celsius (°C)' : 'Show in Fahrenheit (°F)';
     if (!loc) { locate(); return; }
-    $('place').textContent = loc.name;
+    $('place').textContent = loc.name.replace(/, [A-Z]{2}$/, '');
     try {
       const u = new URL('https://api.open-meteo.com/v1/forecast');
       u.search = new URLSearchParams({
-        latitude: loc.lat, longitude: loc.lon, timezone: 'auto',
-        current: 'temperature_2m,apparent_temperature,weather_code',
-        daily: 'weather_code,temperature_2m_max,temperature_2m_min',
+        latitude: loc.lat, longitude: loc.lon, timezone: 'auto', forecast_days: 6, forecast_hours: 8,
+        current: 'temperature_2m,weather_code,is_day',
+        hourly: 'temperature_2m,precipitation_probability',
+        daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
         temperature_unit: unit === 'F' ? 'fahrenheit' : 'celsius'
       });
       const res = await fetch(u);
       if (!res.ok) throw new Error(res.status);
       render(await res.json());
-    } catch (e) {
+    } catch {
       $('msg').textContent = 'Offline. Retrying soon.';
     }
   }
 
-  $('edit').onclick = () => { $('form').classList.toggle('open'); $('city').focus(); };
-  $('unit').onclick = () => { unit = unit === 'C' ? 'F' : 'C'; localStorage.setItem('unit', unit); load(); };
+  // First run: Windows location, then the city of your IP address, then ask.
+  function locate() {
+    let done = false;
+    const save = l => { document.body.classList.remove('waiting'); loc = l; localStorage.setItem('loc', JSON.stringify(loc)); load(); };
+    const fail = () => {
+      document.body.classList.remove('waiting');
+      $('place').textContent = 'Weather';
+      $('form').classList.add('open');
+      $('city').focus();
+    };
+    async function byIp() {
+      if (done) return; done = true;
+      try {
+        const r = await (await fetch('https://get.geojs.io/v1/ip/geo.json')).json();
+        if (!r.latitude) throw 0;
+        save({ name: r.city || 'My location', lat: +(+r.latitude).toFixed(2), lon: +(+r.longitude).toFixed(2), auto: true });
+      } catch { fail(); }
+    }
+    document.body.classList.add('waiting');
+    if (!window.LiquidBar || !LiquidBar.locate) return byIp();
+    const watchdog = setTimeout(byIp, 15000);
+    LiquidBar.on('location', m => {
+      clearTimeout(watchdog);
+      if (!m.ok) return byIp();
+      if (done) return; done = true;
+      save({ name: 'My location', lat: m.lat, lon: m.lon, auto: true });
+    });
+    LiquidBar.locate();
+  }
+
+  // ---------------------------------------------------------------- menu
+  const menu = $('menu');
+  $('more').onclick = e => { e.stopPropagation(); menu.classList.toggle('open'); };
+  document.addEventListener('mousedown', e => { if (!menu.contains(e.target) && e.target !== $('more')) menu.classList.remove('open'); });
+  $('unit').onclick = () => { unit = unit === 'C' ? 'F' : 'C'; localStorage.setItem('unit', unit); menu.classList.remove('open'); load(); };
+  $('edit').onclick = () => { menu.classList.remove('open'); $('form').classList.add('open'); $('city').focus(); };
+  $('auto').onclick = () => { menu.classList.remove('open'); loc = null; localStorage.removeItem('loc'); document.body.classList.remove('ready'); load(); };
+  $('full').onclick = () => {
+    const q = !loc ? '' : loc.name === 'My location' ? `${loc.lat},${loc.lon}` : loc.name;
+    if (window.LiquidBar) LiquidBar.openUrl('https://www.bing.com/search?q=' + encodeURIComponent('weather ' + q));
+  };
+  $('city').onkeydown = e => { if (e.key === 'Escape') $('form').classList.remove('open'); };
   $('form').onsubmit = async e => {
     e.preventDefault();
     const q = $('city').value.trim();
@@ -122,9 +230,11 @@
       const res = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(q));
       const hit = (await res.json()).results?.[0];
       if (!hit) { $('msg').textContent = 'City not found.'; return; }
-      loc = { name: [hit.name, hit.country_code].filter(Boolean).join(', '), lat: hit.latitude, lon: hit.longitude };
+      loc = { name: hit.name, lat: hit.latitude, lon: hit.longitude };
       localStorage.setItem('loc', JSON.stringify(loc));
       $('form').classList.remove('open');
+      $('city').value = '';
+      $('msg').textContent = '';
       load();
     } catch { $('msg').textContent = 'Could not search right now.'; }
   };

@@ -1,11 +1,11 @@
 {
   "id": "calendar",
   "name": "Calendar",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "author": "LiquidBar",
-  "description": "Month view with today highlighted.",
+  "description": "Month calendar styled like the Windows 11 calendar flyout. Scroll or use the arrows to change month; click the date to jump back to today.",
   "entry": "index.html",
-  "width": 300,
-  "height": 280,
+  "width": 356,
+  "height": 446,
   "permissions": []
 }
