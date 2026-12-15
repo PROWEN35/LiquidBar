@@ -65,6 +65,19 @@ internal sealed class MusicIsland : Window
     private readonly Spring _tx = new(0, 240, 14), _ty = new(0, 240, 14), _gap = new(0, 200, 20);
     private readonly Spring _sx = new(1, 300, 12), _sy = new(1, 300, 12);
     private readonly Spring _neck = new(0, 160, 18), _alpha = new(0, 140, 22);
+    private readonly Spring _lift = new(0, 200, 22);
+
+    private IslandShadow? _shadow;
+    private readonly Ellipse _seekKnob = new();
+    private bool _scrubbing;
+
+    // Audio-reactive state.
+    private bool _metering, _meterOk;
+    private TimeSpan _lastMeter;
+    private readonly double[] _bars = new double[4];
+    private readonly Queue<double> _history = new();
+    private double _energyAvg, _glowLevel;
+    private DateTime _lastBeat = DateTime.MinValue;
     private readonly Spring _compactOpacity = new(0, 420, 42), _expandedOpacity = new(0, 260, 30);
 
     private readonly Canvas _root = new() { Width = CanvasW, Height = CanvasH };
@@ -342,7 +355,50 @@ internal sealed class MusicIsland : Window
         _progressFill.Width = 0;
         _progressTrack.Child = _progressFill;
         _progressTrack.SizeChanged += (_, _) => TickProgress();
-        progress.Children.Add(_progressTrack);
+        _progressTrack.VerticalAlignment = VerticalAlignment.Center;
+
+        // Seek: a taller invisible hit strip; the bar thickens and shows a knob on hover.
+        var seek = new Grid { Height = 14, Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), Tag = "interactive", Cursor = Cursors.Hand, Margin = new Thickness(0, -5, 0, -5) };
+        _seekKnob.Width = _seekKnob.Height = 11;
+        _seekKnob.Fill = Brushes.White;
+        _seekKnob.HorizontalAlignment = HorizontalAlignment.Left;
+        _seekKnob.VerticalAlignment = VerticalAlignment.Center;
+        _seekKnob.Opacity = 0;
+        _seekKnob.IsHitTestVisible = false;
+        _seekKnob.Effect = new DropShadowEffect { BlurRadius = 5, ShadowDepth = 1, Opacity = 0.4, Direction = 270 };
+        seek.Children.Add(_progressTrack);
+        seek.Children.Add(_seekKnob);
+        void Hover(bool on)
+        {
+            var ease = new DoubleAnimation(on ? 7 : 4, TimeSpan.FromMilliseconds(on ? 160 : 220)) { EasingFunction = EaseOut };
+            _progressTrack.BeginAnimation(HeightProperty, ease);
+            _seekKnob.BeginAnimation(OpacityProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(160)));
+        }
+        double FractionAt(MouseEventArgs e) => Math.Clamp(e.GetPosition(_progressTrack).X / Math.Max(1, _progressTrack.ActualWidth), 0, 1);
+        seek.MouseEnter += (_, _) => Hover(true);
+        seek.MouseLeave += (_, _) => { if (!_scrubbing) Hover(false); };
+        seek.MouseLeftButtonDown += (_, e) =>
+        {
+            if (_dur <= 0) return;
+            _scrubbing = true;
+            seek.CaptureMouse();
+            ShowFraction(FractionAt(e));
+            e.Handled = true;
+        };
+        seek.MouseMove += (_, e) => { if (_scrubbing) ShowFraction(FractionAt(e)); };
+        seek.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!_scrubbing) return;
+            _scrubbing = false;
+            seek.ReleaseMouseCapture();
+            double f = FractionAt(e);
+            _pos = f * _dur;
+            _posStamp = DateTime.UtcNow;
+            _ = App.Media.SeekAsync(_pos);
+            if (!seek.IsMouseOver) Hover(false);
+            e.Handled = true;
+        };
+        progress.Children.Add(seek);
 
         var times = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
         foreach (var t in new[] { _elapsed, _total })
@@ -651,8 +707,10 @@ internal sealed class MusicIsland : Window
 
         if (m.TrackKey != _trackKey)
         {
+            bool hadTrack = _trackKey != "\0";
             _trackKey = m.TrackKey;
             SetArt(m.Thumbnail);
+            if (hadTrack && IsVisible) TrackTransition();
             if (_state == State.Nub) Pop();
         }
 
@@ -700,12 +758,118 @@ internal sealed class MusicIsland : Window
 
     private void TickProgress()
     {
+        if (_scrubbing) return;
         double pos = _pos + (_playing ? (DateTime.UtcNow - _posStamp).TotalSeconds : 0);
         if (_dur > 0) pos = Math.Min(pos, _dur);
-        double fraction = _dur > 0 ? pos / _dur : 0;
-        _progressFill.Width = Math.Max(0, _progressTrack.ActualWidth * fraction);
-        _elapsed.Text = Fmt(pos);
+        ShowFraction(_dur > 0 ? pos / _dur : 0);
+    }
+
+    private void ShowFraction(double fraction)
+    {
+        double width = Math.Max(0, _progressTrack.ActualWidth * fraction);
+        _progressFill.Width = width;
+        _seekKnob.Margin = new Thickness(Math.Max(0, width - _seekKnob.Width / 2), 0, 0, 0);
+        _elapsed.Text = Fmt(fraction * _dur);
         _total.Text = _dur > 0 ? Fmt(_dur) : "";
+    }
+
+    /// <summary>New song: the art pops in and the text slides across, so the change reads.</summary>
+    private void TrackTransition()
+    {
+        foreach (var art in new FrameworkElement[] { _expandedArt, _compactArt })
+        {
+            var s = new ScaleTransform(0.86, 0.86);
+            art.RenderTransformOrigin = new Point(0.5, 0.5);
+            art.RenderTransform = s;
+            var grow = new DoubleAnimation(0.86, 1, TimeSpan.FromMilliseconds(420)) { EasingFunction = new BackEase { Amplitude = 0.45, EasingMode = EasingMode.EaseOut } };
+            s.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
+            s.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+            art.BeginAnimation(OpacityProperty, new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = EaseOut });
+        }
+        int i = 0;
+        foreach (var text in new FrameworkElement[] { _title, _artist, _compactTitle, _compactArtist })
+        {
+            var t = new TranslateTransform(14, 0);
+            text.RenderTransform = t;
+            var delay = TimeSpan.FromMilliseconds(i++ % 2 == 0 ? 40 : 90);
+            t.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(320)) { BeginTime = delay, EasingFunction = EaseOut });
+            text.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(280)) { BeginTime = delay, EasingFunction = EaseOut });
+        }
+    }
+
+    // ---------------------------------------------------------------- audio-reactive
+
+    private void StartMeter()
+    {
+        _meterOk = AudioVolume.TryGetPeaks(out _, out _);
+        if (!_meterOk || _metering) return;
+        _metering = true;
+        _lastMeter = TimeSpan.Zero;
+        foreach (var bar in _eq) ((ScaleTransform)bar.RenderTransform).BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        _nubGlow.BeginAnimation(DropShadowEffect.OpacityProperty, null);
+        CompositionTarget.Rendering += OnMeter;
+    }
+
+    private void StopMeter()
+    {
+        if (!_metering) return;
+        _metering = false;
+        CompositionTarget.Rendering -= OnMeter;
+        for (int i = 0; i < _eq.Length; i++) ((ScaleTransform)_eq[i].RenderTransform).ScaleY = 0.25;
+        _nubGlow.Opacity = 0.5;
+        _nubGlow.BlurRadius = 16;
+    }
+
+    /// <summary>Per-frame: drive equalizer, nub glow and a beat wobble from the real output level.</summary>
+    private void OnMeter(object? sender, EventArgs e)
+    {
+        var t = ((RenderingEventArgs)e).RenderingTime;
+        if (t == _lastMeter) return;
+        double dt = _lastMeter == TimeSpan.Zero ? 1 / 60.0 : Math.Clamp((t - _lastMeter).TotalSeconds, 0, 0.1);
+        _lastMeter = t;
+        if (!IsVisible || _state == State.Hidden) return;
+        if (!AudioVolume.TryGetPeaks(out float l, out float r)) return;
+
+        double level = Math.Pow(Math.Max(l, r), 0.6); // perceptual-ish
+        _history.Enqueue(level);
+        while (_history.Count > 12) _history.Dequeue();
+        var hist = _history.ToArray();
+
+        // Four bars: L, delayed mix, R, more-delayed mix; each with its own attack/decay.
+        double[] targets =
+        {
+            Math.Pow(l, 0.6),
+            hist.Length > 3 ? hist[^4] : level,
+            Math.Pow(r, 0.6),
+            hist.Length > 7 ? hist[^8] : level,
+        };
+        double[] attack = { 28, 22, 30, 18 }, decay = { 7, 5, 8, 4.5 };
+        for (int i = 0; i < 4; i++)
+        {
+            double k = targets[i] > _bars[i] ? attack[i] : decay[i];
+            _bars[i] += (targets[i] - _bars[i]) * Math.Min(1, k * dt);
+            ((ScaleTransform)_eq[i].RenderTransform).ScaleY = 0.16 + 0.84 * Math.Clamp(_bars[i] * 1.15, 0, 1);
+        }
+
+        _glowLevel += (level - _glowLevel) * Math.Min(1, (level > _glowLevel ? 20 : 4) * dt);
+        _nubGlow.Opacity = 0.35 + 0.65 * _glowLevel;
+        _nubGlow.BlurRadius = 10 + 16 * _glowLevel;
+
+        // Beat: a jump well above the running average gives the glass a little jelly wobble.
+        _energyAvg += (level - _energyAvg) * Math.Min(1, 2.5 * dt);
+        var now = DateTime.UtcNow;
+        if (level > 0.22 && level > _energyAvg * 1.3 && (now - _lastBeat).TotalMilliseconds > 220 && !_dragging)
+        {
+            _lastBeat = now;
+            double punch = Math.Min(1, (level - _energyAvg) * 3);
+            switch (_state)
+            {
+                case State.Nub: _w.V += 90 * punch; break;
+                case State.Compact: _sy.V += 0.55 * punch; _sx.V -= 0.25 * punch; break;
+                case State.Expanded: _sy.V += 0.22 * punch; break;
+            }
+            Kick();
+        }
     }
 
     private static string Fmt(double s)
@@ -716,6 +880,9 @@ internal sealed class MusicIsland : Window
 
     private void SetEqualizer(bool playing)
     {
+        if (playing) StartMeter(); else StopMeter();
+        if (_metering) return; // the real audio level drives the visuals
+
         double[] durations = { 0.42, 0.31, 0.53, 0.37 };
         for (int i = 0; i < _eq.Length; i++)
         {
@@ -786,6 +953,7 @@ internal sealed class MusicIsland : Window
             _tx.Snap(0); _ty.Snap(0);
             PlaceDocked();
             Show();
+            MoveWindow(_winX, _winY);
         }
         Pop();
     }
@@ -847,8 +1015,12 @@ internal sealed class MusicIsland : Window
                 _w.Target = ExpW; _h.Target = ExpH; _r.Target = ExpR; _gap.Target = 14; _alpha.Target = 1; _neck.Target = _detached ? 0 : RestNeck;
                 _compactOpacity.Target = 0; _expandedOpacity.Target = 1;
                 SyncVolume();
+                // Squash & stretch: it bulges sideways first, then rises — like a droplet swelling.
+                _sx.V += 1.1;
+                _sy.V -= 0.9;
                 break;
         }
+        if (state == State.Compact) _sy.V += 0.6;
         Kick();
     }
 
@@ -877,6 +1049,7 @@ internal sealed class MusicIsland : Window
         var fs = TaskbarEngine.FullscreenMonitor();
         bool fullscreen = fs != IntPtr.Zero && fs == Native.MonitorFromWindow(tray, Native.MONITOR_DEFAULTTONEAREST);
         Visibility = fullscreen ? Visibility.Hidden : Visibility.Visible;
+        if (fullscreen) _shadow?.Hide();
     }
 
     private void MoveWindow(double x, double y)
@@ -886,6 +1059,11 @@ internal sealed class MusicIsland : Window
         if (_hwnd == IntPtr.Zero) return;
         Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, (int)Math.Round(x), (int)Math.Round(y),
             (int)Math.Round(CanvasW * _scale), (int)Math.Round(CanvasH * _scale), Native.SWP_NOACTIVATE);
+        if (IsVisible && Visibility == Visibility.Visible)
+        {
+            _shadow ??= new IslandShadow(CanvasW, CanvasH);
+            _shadow.Follow(_hwnd, x, y, CanvasW * _scale, CanvasH * _scale);
+        }
     }
 
     // ================================================================ dragging
@@ -1053,7 +1231,8 @@ internal sealed class MusicIsland : Window
         _lastRender = t;
 
         bool moving = false;
-        foreach (var s in new[] { _w, _h, _r, _tx, _ty, _gap, _sx, _sy, _neck, _alpha, _compactOpacity, _expandedOpacity })
+        _lift.Target = _detached || _dragging ? 1 : 0;
+        foreach (var s in new[] { _w, _h, _r, _tx, _ty, _gap, _sx, _sy, _neck, _alpha, _compactOpacity, _expandedOpacity, _lift })
             moving |= s.Step(dt);
 
         Layout();
@@ -1062,7 +1241,11 @@ internal sealed class MusicIsland : Window
         {
             CompositionTarget.Rendering -= OnRendering;
             _animating = false;
-            if (_state == State.Hidden && IsVisible) Hide();
+            if (_state == State.Hidden && IsVisible)
+            {
+                Hide();
+                _shadow?.Hide();
+            }
         }
     }
 
@@ -1098,13 +1281,12 @@ internal sealed class MusicIsland : Window
         // Real glass: blur behind, clipped to exactly what we draw. The nub skips it so its glow can bloom.
         bool blur = !nub && _alpha.X > 0.3;
         SetBlur(blur);
-        if (blur)
-        {
-            double sw = w * _sx.X, sh = h * _sy.X;
-            double sl = left + w / 2 * (1 - _sx.X);
-            double st = top + (_detached ? h / 2 : h) * (1 - _sy.X);
-            UpdateRegion(new Rect(sl, st, sw, sh), r * Math.Min(_sx.X, _sy.X), neck);
-        }
+        double sw = w * _sx.X, sh = h * _sy.X;
+        double sl = left + w / 2 * (1 - _sx.X);
+        double st = top + (_detached ? h / 2 : h) * (1 - _sy.X);
+        var visual = new Rect(sl, st, sw, sh);
+        if (blur) UpdateRegion(visual, r * Math.Min(_sx.X, _sy.X), neck);
+        _shadow?.Draw(visual, r, Math.Clamp(_lift.X, 0, 1), nub || Visibility != Visibility.Visible ? 0 : Math.Clamp(_alpha.X, 0, 1));
     }
 
     /// <summary>Fade + slide + de-blur content as the shape morphs, so the swap reads as one object.</summary>
@@ -1141,8 +1323,13 @@ internal sealed class MusicIsland : Window
         double cx = left + w / 2, cy = top + h * _sy.X + (1 - _sy.X) * 0 - Math.Min(_r.X, 10) * 0.3;
         if (!_detached) cy = top + h - Math.Min(_r.X, 10) * 0.3;
 
-        cx = bx + (cx - bx) * Math.Min(1, k);
-        cy = by + (cy - by) * Math.Min(1, k);
+        // Docked: the tip always stays on the card; k only sets thickness.
+        // Detached: the snapped neck retracts, its tip sliding back down into the taskbar.
+        if (_detached)
+        {
+            cx = bx + (cx - bx) * Math.Min(1, k);
+            cy = by + (cy - by) * Math.Min(1, k);
+        }
 
         double dist = Math.Sqrt((cx - bx) * (cx - bx) + (cy - by) * (cy - by));
         double baseHalf = 30 * k, tipHalf = Math.Min(w * 0.14, 36) * k;
@@ -1203,6 +1390,7 @@ internal sealed class MusicIsland : Window
                 dc.DrawEllipse(new RadialGradientBrush(Color.FromArgb(0xB0, 0xFF, 0xC0, 0x60), Colors.Transparent), null, new Point(CanvasW * 0.75, CanvasH * 0.8), 180, 140);
             }
             bmp.Render(bg);
+            if (_shadow?.Content is Visual sv) bmp.Render(sv);
             bmp.Render(_root);
             var enc = new PngBitmapEncoder();
             enc.Frames.Add(BitmapFrame.Create(bmp));
@@ -1217,7 +1405,7 @@ internal sealed class MusicIsland : Window
         await Shot("2-nub");
         SetState(State.Expanded);
         await Shot("3-expanded");
-        _tx.Snap(30); _ty.Snap(-70); _sx.Target = 0.95; _sy.Target = 1.07; Kick();
+        _neck.Snap(1); _tx.Snap(30); _ty.Snap(-70); _sx.Target = 0.95; _sy.Target = 1.07; Kick();
         await Shot("4-pulling");
         _tx.Target = 0; _ty.Target = 0; _sx.Target = 1; _sy.Target = 1; Kick();
     }
@@ -1248,6 +1436,8 @@ internal sealed class MusicIsland : Window
         _collapseTimer.Stop();
         _clock.Stop();
         if (_animating) CompositionTarget.Rendering -= OnRendering;
+        StopMeter();
+        _shadow?.Close();
         Close();
     }
 }

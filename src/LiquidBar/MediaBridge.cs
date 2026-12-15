@@ -117,6 +117,19 @@ internal sealed class MediaBridge
         }
     }
 
+    public async Task SeekAsync(double seconds)
+    {
+        try
+        {
+            var session = (await Manager()).GetCurrentSession();
+            if (session == null) return;
+            var timeline = session.GetTimelineProperties();
+            var target = timeline.StartTime + TimeSpan.FromSeconds(Math.Max(0, seconds));
+            await session.TryChangePlaybackPositionAsync(target.Ticks);
+        }
+        catch { }
+    }
+
     public async Task CommandAsync(string? action)
     {
         try

@@ -40,19 +40,71 @@ internal static class AudioVolume
         int GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
     }
 
-    private static IAudioEndpointVolume? Endpoint()
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioMeterInformation
+    {
+        int GetPeakValue(out float peak);
+        int GetMeteringChannelCount(out uint count);
+        int GetChannelsPeakValues(uint count, [In, Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 0)] float[] values);
+        int QueryHardwareSupport(out uint mask);
+    }
+
+    private static T? Activate<T>() where T : class
     {
         try
         {
             var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
             if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 1 /* eMultimedia */, out var device) != 0) return null;
-            var iid = typeof(IAudioEndpointVolume).GUID;
+            var iid = typeof(T).GUID;
             device.Activate(ref iid, 23 /* CLSCTX_ALL */, IntPtr.Zero, out var obj);
-            return obj as IAudioEndpointVolume;
+            return obj as T;
         }
         catch
         {
             return null;
+        }
+    }
+
+    private static IAudioEndpointVolume? Endpoint() => Activate<IAudioEndpointVolume>();
+
+    private static IAudioMeterInformation? _meter;
+    private static DateTime _meterAt = DateTime.MinValue;
+    private static readonly float[] _channels = new float[2];
+
+    /// <summary>
+    /// Current output peak (0..1) for left and right, or false if no device.
+    /// The device is re-resolved every few seconds so switching speakers/headphones is followed.
+    /// </summary>
+    public static bool TryGetPeaks(out float left, out float right)
+    {
+        left = right = 0;
+        try
+        {
+            if (_meter == null || (DateTime.UtcNow - _meterAt).TotalSeconds > 4)
+            {
+                _meter = Activate<IAudioMeterInformation>();
+                _meterAt = DateTime.UtcNow;
+            }
+            if (_meter == null) return false;
+            _meter.GetMeteringChannelCount(out uint count);
+            if (count >= 2)
+            {
+                var buf = count == 2 ? _channels : new float[count];
+                _meter.GetChannelsPeakValues(count, buf);
+                left = buf[0];
+                right = buf[1];
+            }
+            else
+            {
+                _meter.GetPeakValue(out left);
+                right = left;
+            }
+            return true;
+        }
+        catch
+        {
+            _meter = null;
+            return false;
         }
     }
 
