@@ -77,8 +77,10 @@ public static class App
         SettingsStore.Save();
 
         Engine.Start();
-        Widgets.RestoreEnabled();
         _tray = new TrayIcon();
+        // Must run inside the dispatcher loop: WebView2 awaits need the WPF
+        // SynchronizationContext to resume on the UI thread.
+        _app.Dispatcher.BeginInvoke(Widgets.RestoreEnabled);
 
         var statsTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         statsTimer.Tick += (_, _) => Widgets.Broadcast("system", SystemStats.SnapshotJson());
@@ -126,7 +128,7 @@ public static class App
         _app.Shutdown();
     }
 
-    private static void Log(Exception? ex)
+    internal static void Log(Exception? ex)
     {
         if (ex == null) return;
         try

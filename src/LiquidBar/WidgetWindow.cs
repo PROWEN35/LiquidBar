@@ -144,6 +144,7 @@ internal sealed class WidgetWindow : Window
         }
         catch (Exception ex)
         {
+            App.Log(ex);
             MessageBox.Show($"Widget \"{Manifest.Name}\" could not start.\n\n{ex.Message}\n\nLiquidBar widgets need the Microsoft Edge WebView2 Runtime.",
                 "LiquidBar", MessageBoxButton.OK, MessageBoxImage.Warning);
             Close();
