@@ -22,6 +22,14 @@ public enum TaskbarShape
     Islands,
 }
 
+/// <summary>What the thread looks like when you pull the music island off the taskbar.</summary>
+public enum PullLook
+{
+    Water,
+    Chrome,
+    Cloud,
+}
+
 public enum BorderStyle
 {
     Off,
@@ -51,6 +59,7 @@ public sealed class AppSettings
     public int CornerRadius { get; set; } = 14;  // px at 100% scale
     public BorderStyle Border { get; set; } = BorderStyle.Off;
     public bool MusicIsland { get; set; } = true;
+    public PullLook PullLook { get; set; } = PullLook.Water;
     public bool MatchWallpaper { get; set; }
     public bool Win11Helper { get; set; }
     public bool Win11HelperAsked { get; set; }

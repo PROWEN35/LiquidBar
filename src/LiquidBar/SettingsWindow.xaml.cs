@@ -127,6 +127,8 @@ public partial class SettingsWindow : Window
             rb.IsChecked = (string)rb.Tag == s.Shape.ToString();
         foreach (var rb in BorderPanel.Children.OfType<RadioButton>())
             rb.IsChecked = (string)rb.Tag == s.Border.ToString();
+        foreach (var rb in PullPanel.Children.OfType<RadioButton>())
+            rb.IsChecked = (string)rb.Tag == s.PullLook.ToString();
         MarginSlider.Value = s.FloatMargin;
         RadiusSlider.Value = s.CornerRadius;
         MarginValue.Text = $"{s.FloatMargin}";
@@ -180,6 +182,16 @@ public partial class SettingsWindow : Window
         {
             SettingsStore.Current.Shape = shape;
             ShapeSliders.IsEnabled = shape != TaskbarShape.Full;
+            App.SettingsChanged();
+        }
+    }
+
+    private void Pull_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        if (Enum.TryParse<PullLook>((string)((RadioButton)sender).Tag, out var look))
+        {
+            SettingsStore.Current.PullLook = look;
             App.SettingsChanged();
         }
     }

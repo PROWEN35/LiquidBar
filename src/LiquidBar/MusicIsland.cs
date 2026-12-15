@@ -83,6 +83,9 @@ internal sealed class MusicIsland : Window
     private readonly Canvas _root = new() { Width = CanvasW, Height = CanvasH };
     private readonly Path _neckPath = new() { IsHitTestVisible = false };
     private readonly Path _shinePath = new() { IsHitTestVisible = false, Fill = new SolidColorBrush(Color.FromArgb(0xE6, 255, 255, 255)) };
+    private readonly Path _outlinePath = new() { IsHitTestVisible = false };   // cartoon outline behind cloud puffs
+    private Brush? _waterFill, _waterRim;
+    private PullLook? _look;
     private readonly Grid _card = new();
     private readonly ScaleTransform _cardScale = new(1, 1);
     private readonly RectangleGeometry _clip = new();
@@ -194,9 +197,10 @@ internal sealed class MusicIsland : Window
         waterRim.GradientStops.Add(new GradientStop(Color.FromArgb(0xC8, 255, 255, 255), 0));
         waterRim.GradientStops.Add(new GradientStop(Color.FromArgb(0x50, 0xD8, 0xEC, 0xFF), 0.55));
         waterRim.GradientStops.Add(new GradientStop(Color.FromArgb(0x90, 255, 255, 255), 1));
-        _neckPath.Stroke = waterRim;
-        _neckPath.StrokeThickness = 1.1;
         _neckPath.StrokeLineJoin = PenLineJoin.Round;
+        _waterFill = neckBrush;
+        _waterRim = waterRim;
+        _root.Children.Add(_outlinePath);
         _root.Children.Add(_neckPath);
         _root.Children.Add(_shinePath);
 
@@ -1399,6 +1403,62 @@ internal sealed class MusicIsland : Window
         }
     }
 
+    /// <summary>Paint the thread as water, liquid chrome or cartoon cloud.</summary>
+    private void ApplyLook(PullLook look)
+    {
+        if (_look == look) return;
+        _look = look;
+        _strand.Look = look;
+        switch (look)
+        {
+            case PullLook.Chrome:
+            {
+                // Mirror-polished metal: hard light/dark reflection bands fixed in space, so the
+                // thread seems to slide through a reflected room as it moves.
+                var chrome = new LinearGradientBrush
+                {
+                    MappingMode = BrushMappingMode.Absolute, SpreadMethod = GradientSpreadMethod.Reflect,
+                    StartPoint = new Point(0, 0), EndPoint = new Point(22, 30),
+                };
+                chrome.GradientStops.Add(new GradientStop(Color.FromRgb(0xFB, 0xFC, 0xFE), 0));
+                chrome.GradientStops.Add(new GradientStop(Color.FromRgb(0xC4, 0xCC, 0xD6), 0.2));
+                chrome.GradientStops.Add(new GradientStop(Color.FromRgb(0x56, 0x5E, 0x69), 0.42));
+                chrome.GradientStops.Add(new GradientStop(Color.FromRgb(0x17, 0x1A, 0x20), 0.55));
+                chrome.GradientStops.Add(new GradientStop(Color.FromRgb(0x7D, 0x87, 0x93), 0.72));
+                chrome.GradientStops.Add(new GradientStop(Color.FromRgb(0xEE, 0xF2, 0xF6), 1));
+                chrome.Freeze();
+                _neckPath.Fill = chrome;
+                _neckPath.Stroke = new SolidColorBrush(Color.FromArgb(0xE0, 0x14, 0x17, 0x1C));
+                _neckPath.StrokeThickness = 1.2;
+                _shinePath.Fill = new SolidColorBrush(Color.FromArgb(0xF8, 255, 255, 255));
+                break;
+            }
+            case PullLook.Cloud:
+            {
+                // Cartoon cloud: soft white balls with a blue-grey underside and a clean outline.
+                var body = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+                body.GradientStops.Add(new GradientStop(Color.FromRgb(0xF2, 0xF6, 0xFC), 0));
+                body.GradientStops.Add(new GradientStop(Color.FromRgb(0xC9, 0xD7, 0xEA), 1));
+                body.Freeze();
+                _neckPath.Fill = body;
+                _neckPath.Stroke = null;
+                _shinePath.Fill = Brushes.White;
+                var line = new SolidColorBrush(Color.FromRgb(0x8E, 0xA7, 0xCC));
+                _outlinePath.Fill = line;
+                _outlinePath.Stroke = line;
+                _outlinePath.StrokeThickness = 4;
+                break;
+            }
+            default:
+                _neckPath.Fill = _waterFill;
+                _neckPath.Stroke = _waterRim;
+                _neckPath.StrokeThickness = 1.1;
+                _shinePath.Fill = new SolidColorBrush(Color.FromArgb(0xE6, 255, 255, 255));
+                break;
+        }
+        if (look != PullLook.Cloud) _outlinePath.Data = null;
+    }
+
     /// <summary>Sticky thread between taskbar and card. Returns its outlines (canvas DIPs) for the blur region.</summary>
     private List<Point[]>? UpdateNeck(double left, double top, double w, double h)
     {
@@ -1410,6 +1470,7 @@ internal sealed class MusicIsland : Window
         {
             _neckPath.Data = null;
             _shinePath.Data = null;
+            _outlinePath.Data = null;
             return null;
         }
 
@@ -1420,12 +1481,14 @@ internal sealed class MusicIsland : Window
         var t = new Point(left + w / 2, top + h * _sy.X - Math.Min(_r.X, 10) * 0.3);
         if (!_detached) t.Y = top + h - Math.Min(_r.X, 10) * 0.3;
 
+        ApplyLook(SettingsStore.Current.PullLook);
         if (_strand.Step(dt, b, t, _dragging && !_detached)) Snapped();
         double tipHalf = Math.Min(w * 0.14, 36);
         var (geo, shine, outlines) = _strand.Build(b, t, tipHalf, _strand.Broken ? 1 : k);
         _neckPath.Data = geo;
         _shinePath.Data = shine;
-        _neckPath.Opacity = _shinePath.Opacity = Math.Clamp(_alpha.X * (_strand.Broken ? 1 : Math.Min(1, k * 1.6)), 0, 1);
+        _outlinePath.Data = _look == PullLook.Cloud ? geo : null;
+        _neckPath.Opacity = _shinePath.Opacity = _outlinePath.Opacity = Math.Clamp(_alpha.X * (_strand.Broken ? 1 : Math.Min(1, k * 1.6)), 0, 1);
         return outlines;
     }
 
@@ -1554,6 +1617,7 @@ internal sealed class MusicIsland : Window
             return tile;
         }
 
+        if (Enum.TryParse<PullLook>(Environment.GetEnvironmentVariable("LIQUIDBAR_PULL_LOOK"), out var look)) SettingsStore.Current.PullLook = look;
         await Run("1-slow-pull", t => t < 3.4 ? new Vector(60 * t / 3.4, -380 * t / 3.4) : null, 5.2);
         await Run("2-fast-yank", t => t < 0.12 ? new Vector(0, -260 * t / 0.12) : t < 1.0 ? new Vector(0, -260) : null, 1.5);
         await Run("3-let-go", t => t < 0.7 ? new Vector(14 * t, -110 * t / 0.7) : null, 1.8);

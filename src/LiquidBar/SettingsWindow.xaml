@@ -651,6 +651,22 @@
               </StackPanel>
             </DockPanel>
           </Border>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE790;"/>
+              <Border DockPanel.Dock="Right" Style="{StaticResource SegmentHost}">
+                <StackPanel x:Name="PullPanel" Orientation="Horizontal">
+                  <RadioButton Style="{StaticResource Segment}" GroupName="pull" Tag="Water" Content="Water" Checked="Pull_Checked"/>
+                  <RadioButton Style="{StaticResource Segment}" GroupName="pull" Tag="Chrome" Content="Liquid chrome" Checked="Pull_Checked"/>
+                  <RadioButton Style="{StaticResource Segment}" GroupName="pull" Tag="Cloud" Content="Cloud" Checked="Pull_Checked"/>
+                </StackPanel>
+              </Border>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Pull-off look"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="What stretches between the bar and the island when you drag it off."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
         </StackPanel>
 
         <!-- ============ Widgets ============ -->
