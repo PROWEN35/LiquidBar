@@ -4,125 +4,160 @@
 <meta charset="utf-8">
 <style>
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  .frame { position: absolute; inset: 8px; border-radius: 18px; overflow: hidden; background: #000;
+           box-shadow: 0 8px 24px rgba(0,0,0,.4); border: 1px solid rgba(255,255,255,.08); }
   canvas { width: 100%; height: 100%; display: block; }
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<div class="frame"><canvas id="c"></canvas></div>
 <script>
-// A 3D rose built as a real mesh: every petal is a curved sheet (a grid of
-// triangles) wrapped around the centre on a golden-angle spiral. Inner petals
-// stand closed around the heart; outer ones lean open and roll back at the rim.
-// Rendered with WebGL: depth-tested, two-sided lighting, soft translucency.
+// A rose made of ~140,000 glittering particles. The bloom is a cup of petals on a
+// golden-angle spiral: deep red at the heart, fading to pale blush petals with red
+// rims. A slender stem with thorns and three small leaves. Every particle twinkles.
 const c = document.getElementById('c');
-const gl = c.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: true });
+const gl = c.getContext('webgl2', { alpha: false, antialias: false });
 
-const PETALS = 26, GOLD = 2.39996, NU = 48, NV = 32;
-function petalPoint(k, u, v) {
-  const f = k / (PETALS - 1);                          // 0 = heart … 1 = outermost
-  const H0 = 0.30 + 0.30 * Math.pow(f, 0.6);
-  const open = 0.10 + 1.05 * Math.pow(f, 1.6);
-  const span = 1.05 + 1.55 * Math.pow(f, 0.55);        // petals overlap like a real bloom
-  const r0 = 0.015 + 0.11 * f;
-  const width = Math.pow(Math.max(0, Math.sin(Math.PI * (0.08 + 0.92 * Math.min(v, 1)))), 0.5);
+const PETALS = 28, GOLD = 2.39996, HEAD_Y = 0.5;
+function petal(k, u, v) {
+  const f = k / (PETALS - 1);                          // 0 heart … 1 outermost
+  const jitter = 0.86 + 0.28 * ((Math.sin(k * 12.9898) * 43758.5453) % 1 + 1) % 1;   // staggered rims
+  const H0 = (0.17 + 0.17 * Math.pow(f, 0.5)) * jitter;  // petal height
+  const Rmax = 0.03 + 0.24 * Math.pow(f, 0.85);        // how far the petal bows out
+  const span = 1.3 + 1.6 * Math.pow(f, 0.5);
+  const r0 = 0.006 + 0.03 * f;
+  const vc = Math.min(v, 1);
+  const width = Math.pow(Math.max(0, Math.sin(Math.PI * (0.06 + 0.94 * vc))), 0.5);
   const phi = k * GOLD + u * span * 0.5 * width;
-  const vv = v * H0;
-  const curl = Math.pow(f, 1.2) * 0.2;
-  const tip = Math.max(0, v - 0.55) / 0.45;
-  const rho = r0 + Math.sin(open) * vv * (1 + 0.3 * v) + curl * tip * tip + 0.06 * u * u * v * f;
-  const y = Math.cos(open) * vv - curl * Math.pow(Math.max(0, v - 0.65) / 0.35, 2) * 0.1 - 0.28;
-  return [rho * Math.cos(phi), y, rho * Math.sin(phi)];
+  const bowl = Math.sin(vc * 1.9) / Math.sin(1.9);     // rises fast then rounds over: a cupped bowl
+  const roll = Math.pow(f, 1.2) * 0.07;                // outer lips roll back
+  const tip = Math.max(0, vc - 0.7) / 0.3;
+  const rho = r0 + Rmax * bowl + roll * tip * tip + 0.03 * u * u * vc * f;
+  const y = H0 * vc - roll * tip * tip * 0.35;
+  return [rho * Math.cos(phi), HEAD_Y + y - 0.1, rho * Math.sin(phi)];
+}
+const pos = [], nor = [], col = [], extra = [];
+function push(p, n, cl, size) {
+  pos.push(p[0], p[1], p[2]); nor.push(n[0], n[1], n[2]); col.push(cl[0], cl[1], cl[2]); extra.push(Math.random() * 6.283, size);
+}
+const mix = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t);
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// ---- bloom ----
+const DEEP = [0.55, 0.02, 0.07], RED = [0.85, 0.12, 0.18], BLUSH = [0.97, 0.86, 0.88];
+for (let i = 0; i < 125000; i++) {
+  const k = Math.floor(Math.pow(Math.random(), 0.7) * PETALS);
+  const u = Math.random() * 2 - 1, v = Math.sqrt(Math.random());   // denser toward the rims
+  const p = petal(k, u, v), pu = petal(k, u + 0.01, v), pv = petal(k, u, v - 0.01);
+  const a = [pu[0] - p[0], pu[1] - p[1], pu[2] - p[2]], b = [p[0] - pv[0], p[1] - pv[1], p[2] - pv[2]];
+  let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const l = Math.hypot(n[0], n[1], n[2]) || 1; n = n.map(q => q / l);
+  const f = k / (PETALS - 1);
+  let cl = mix(DEEP, BLUSH, sstep(0.45, 0.92, f));      // big red heart → outer blush
+  const rim = Math.pow(Math.max(Math.abs(u), v), 3);
+  cl = mix(cl, RED, rim * sstep(0.35, 1.0, f) * 0.6);    // red-tinged edges on pale petals
+  cl = mix(cl, [0.45, 0.03, 0.08], sstep(0.8, 1.0, Math.abs(u)) * 0.6);   // dark seams between overlapping petals
+  cl = mix(cl, DEEP, (1 - v) * 0.45);                    // shadowed petal bases
+  const sparkle = 0.7 + Math.random() * 0.6;            // glittery speckle
+  push(p, n, cl.map(x => x * sparkle), 1.0 + Math.random() * 0.8);
 }
 
-// ---- build the mesh ----
-const pos = [], nor = [], col = [], idx = [];
-for (let k = 0; k < PETALS; k++) {
-  const base = pos.length / 3, f = k / (PETALS - 1);
-  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) {
-    const u = i / NU * 2 - 1, v = j / NV;
-    const p = petalPoint(k, u, v), pu = petalPoint(k, u + 0.01, v), pv = petalPoint(k, u, v - 0.01);   // step back from the tip, never past it
-    const a = [pu[0] - p[0], pu[1] - p[1], pu[2] - p[2]], b = [p[0] - pv[0], p[1] - pv[1], p[2] - pv[2]];
-    let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    const l = Math.hypot(...n) || 1; n = n.map(q => q / l);
-    pos.push(...p); nor.push(...n);
-    const rim = Math.pow(Math.max(Math.abs(u), v), 4);
-    const shade = 0.55 + 0.45 * v;                     // darker at the base of each petal
-    col.push((0.72 + 0.25 * rim) * shade + 0.05 * f, (0.05 + 0.16 * rim) * shade, (0.10 + 0.14 * rim) * shade);
+// ---- stem (slightly curved, thin) ----
+const stemAt = t => [0.02 * Math.sin(t * 3.2) + 0.015 * t, HEAD_Y - 0.1 - t * 1.45, 0.01 * Math.cos(t * 2.5)];
+const STEM = [0.42, 0.1, 0.16];
+for (let i = 0; i < 9000; i++) {
+  const t = Math.random(), ang = Math.random() * 6.283, rr = 0.007 * (1 - t * 0.25);
+  const c0 = stemAt(t);
+  push([c0[0] + Math.cos(ang) * rr, c0[1], c0[2] + Math.sin(ang) * rr], [Math.cos(ang), 0, Math.sin(ang)], STEM.map(x => x * (0.7 + Math.random() * 0.5)), 1.2);
+}
+// little calyx where the stem meets the bloom
+for (let i = 0; i < 3000; i++) {
+  const ang = Math.random() * 6.283, v = Math.random();
+  const rr = 0.012 + v * 0.07, y = HEAD_Y - 0.1 + v * 0.05;
+  push([Math.cos(ang) * rr, y, Math.sin(ang) * rr], [Math.cos(ang), 0.5, Math.sin(ang)], STEM.map(x => x * (0.6 + Math.random() * 0.4)), 1.1);
+}
+// thorns
+for (const [t, side] of [[0.22, 1], [0.38, -1], [0.55, 1], [0.7, -1], [0.85, 1]]) {
+  const b = stemAt(t);
+  for (let i = 0; i < 160; i++) {
+    const s = Math.random();
+    push([b[0] + side * s * 0.035, b[1] + s * 0.015, b[2]], [side, 0, 0], STEM, 1.1);
   }
-  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
-    const a = base + j * (NU + 1) + i, b = a + 1, d = a + NU + 1, e = d + 1;
-    idx.push(a, b, d, b, e, d);
+}
+// three small leaves on short stalks
+const LEAF = [0.32, 0.08, 0.16];
+for (const [t, side, rot] of [[0.3, 1, 0.5], [0.52, -1, -0.4], [0.74, -1, 0.3]]) {
+  const b = stemAt(t);
+  const len = 0.13, dir = side > 0 ? 1 : -1;
+  for (let i = 0; i < 4500; i++) {
+    const s = Math.random(), w = (Math.random() * 2 - 1) * Math.sin(Math.PI * s) * 0.42;
+    const lx = 0.02 + s * len, ly = w * len * 0.45;
+    const x0 = b[0] + dir * lx, y0 = b[1] + lx * 0.35 + ly;
+    const z0 = b[2] + Math.sin(rot) * ly;
+    const vein = Math.abs(w) < 0.03 ? 1.25 : 1;
+    push([x0, y0, z0], [0, 0.4, -1], LEAF.map(x => x * vein * (0.6 + Math.random() * 0.5)), 1.2);
   }
 }
 
+// ---- GPU ----
 const vs = `#version 300 es
-in vec3 aP; in vec3 aN; in vec3 aC;
-uniform mat4 uM; uniform float uAspect;
-out vec3 vN; out vec3 vC; out vec3 vP;
+in vec3 aP; in vec3 aN; in vec3 aC; in vec2 aE;
+uniform mat3 uR; uniform float uAspect; uniform float uT; uniform float uDpr;
+out vec3 vC;
 void main() {
-  vec4 p = uM * vec4(aP, 1.0);
-  vN = mat3(uM) * aN; vC = aC; vP = p.xyz;
-  float persp = 3.0 / (3.0 + p.z);
-  gl_Position = vec4(p.x * persp / uAspect * 0.84, p.y * persp * 0.84, p.z * 0.2, 1.0);
+  vec3 p = uR * aP;
+  vec3 n = uR * aN;
+  if (n.z > 0.0) n = -n;                                  // two-sided
+  vec3 L = normalize(vec3(-0.4, 0.7, -0.6));
+  float lit = 0.55 + 0.75 * max(dot(n, L), 0.0);
+  float tw = 0.8 + 0.3 * sin(uT * 2.3 + aE.x * 37.0);   // twinkle
+  vC = aC * lit * tw;
+  float persp = 3.2 / (3.2 + p.z);
+  gl_Position = vec4(p.x * persp * 0.92 / uAspect, (p.y + 0.06) * persp * 0.92, p.z * 0.2, 1.0);
+  gl_PointSize = aE.y * uDpr * persp;
 }`;
 const fs = `#version 300 es
-precision highp float;
-in vec3 vN; in vec3 vC; in vec3 vP;
-out vec4 O;
+precision mediump float;
+in vec3 vC; out vec4 O;
 void main() {
-  vec3 n = normalize(vN);
-  if (!gl_FrontFacing) n = -n;                       // two-sided petals
-  vec3 L = normalize(vec3(0.45, 0.8, -0.5));
-  vec3 V = vec3(0.0, 0.0, -1.0);
-  float ndl = dot(n, L);
-  float dif = pow(clamp(ndl * 0.6 + 0.4, 0.0, 1.0), 1.4);   // wrap lighting: no pitch-black edge-on petals
-  float back = max(-ndl, 0.0) * 0.3;          // light passing through thin petals
-  float rim = pow(1.0 - abs(dot(n, V)), 2.5);
-  float spec = pow(max(dot(reflect(-L, n), -V), 0.0), 30.0) * 0.18;
-  float depthShade = clamp(0.62 + (vP.y + 0.3) * 0.8, 0.45, 1.0);   // the heart sits in shadow
-  vec3 col = vC * (0.22 + 0.9 * dif + back * vec3(1.0, 0.35, 0.35)) * depthShade
-           + rim * vec3(0.55, 0.12, 0.16) * 0.5 + spec;
-  col = pow(col, vec3(0.9));
-  O = vec4(col, 1.0);
+  vec2 d = gl_PointCoord - 0.5;
+  if (dot(d, d) > 0.25) discard;
+  O = vec4(vC, 1.0);
 }`;
 function sh(t, s) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; }
 const prog = gl.createProgram();
 gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
 gl.linkProgram(prog); gl.useProgram(prog);
-function attr(name, data) {
+function attr(name, data, size) {
   const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
-  const l = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 0, 0);
+  const l = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, 0, 0);
 }
-attr('aP', pos); attr('aN', nor); attr('aC', col);
-const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
-gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.STATIC_DRAW);
-const uM = gl.getUniformLocation(prog, 'uM'), uAspect = gl.getUniformLocation(prog, 'uAspect');
+attr('aP', pos, 3); attr('aN', nor, 3); attr('aC', col, 3); attr('aE', extra, 2);
+const COUNT = pos.length / 3;
+const uR = gl.getUniformLocation(prog, 'uR'), uA = gl.getUniformLocation(prog, 'uAspect');
+const uT = gl.getUniformLocation(prog, 'uT'), uD = gl.getUniformLocation(prog, 'uDpr');
 gl.enable(gl.DEPTH_TEST);
 
 function fit() {
-  const d = devicePixelRatio || 1;
-  c.width = innerWidth * d; c.height = innerHeight * d;
+  const r = c.getBoundingClientRect(), d = devicePixelRatio || 1;
+  c.width = r.width * d; c.height = r.height * d;
   gl.viewport(0, 0, c.width, c.height);
 }
 addEventListener('resize', fit); fit();
 
 function frame(ms) {
   const t = ms / 1000;
-  const ry = t * 0.3, rx = -0.58 + Math.sin(t * 0.4) * 0.05;     // look down into the bloom
+  const ry = Math.sin(t * 0.25) * 0.55 + t * 0.05;      // gentle sway with a slow drift
+  const rx = -0.48;                                     // look down into the cup (negative tips the top toward us)
   const cy = Math.cos(ry), sy = Math.sin(ry), cx = Math.cos(rx), sx = Math.sin(rx);
-  // rotate Y then X (column-major)
-  const m = [
-    cy, sx * sy, -cx * sy, 0,
-    0, cx, sx, 0,
-    sy, -sx * cy, cx * cy, 0,
-    0, 0.05, 0, 1,
-  ];
-  gl.uniformMatrix4fv(uM, false, m);
-  gl.uniform1f(uAspect, c.width / c.height);
-  gl.clearColor(0, 0, 0, 0);
+  gl.uniformMatrix3fv(uR, false, [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy]);
+  gl.uniform1f(uA, c.width / c.height);
+  gl.uniform1f(uT, t);
+  gl.uniform1f(uD, devicePixelRatio || 1);
+  gl.clearColor(0, 0, 0, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_INT, 0);
+  gl.drawArrays(gl.POINTS, 0, COUNT);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

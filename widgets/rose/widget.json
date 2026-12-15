@@ -1,11 +1,11 @@
 {
   "id": "rose",
   "name": "Rose",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "LiquidBar",
-  "description": "A 3D rose made of 180,000 lit points, slowly turning. Floats right on your desktop.",
+  "description": "A glittering rose made of 140,000 particles: deep red heart, blush petals, a slender stem with thorns and leaves.",
   "entry": "index.html",
-  "width": 300,
-  "height": 320,
+  "width": 260,
+  "height": 420,
   "permissions": []
 }
