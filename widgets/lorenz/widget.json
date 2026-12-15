@@ -1,0 +1,11 @@
+{
+  "id": "lorenz",
+  "name": "Lorenz Attractor",
+  "version": "2.0.0",
+  "author": "LiquidBar",
+  "description": "Chaos theory's butterfly in 3D: glowing comets tracing a path that never repeats.",
+  "entry": "index.html",
+  "width": 320,
+  "height": 300,
+  "permissions": []
+}

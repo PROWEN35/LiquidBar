@@ -1,0 +1,68 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  .frame { position: absolute; inset: 8px; border-radius: 18px; overflow: hidden; background: rgba(6, 8, 12, .82);
+           box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 8px 24px rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.12); }
+  canvas { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<div class="frame"><canvas id="c"></canvas></div>
+<script>
+  // The classic spinning ASCII torus: sample the surface, project it, keep the
+  // nearest point per character cell, and pick a character by how lit it is.
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  const D = devicePixelRatio || 1, CHARS = '.,-~:;=!*#$@', FS = 10, CW = FS * 0.6, LH = FS * 0.95;
+  let W, H, cols, rows;
+  function fit() {
+    const r = c.getBoundingClientRect();
+    W = r.width; H = r.height;
+    c.width = W * D; c.height = H * D;
+    x.setTransform(D, 0, 0, D, 0, 0);
+    x.font = `bold ${FS}px "Cascadia Mono", Consolas, monospace`;
+    x.textBaseline = 'top';
+    cols = Math.floor(W / CW); rows = Math.floor(H / LH);
+  }
+  addEventListener('resize', fit); fit();
+
+  let A = 0, B = 0;
+  function frame() {
+    const n = cols * rows, zb = new Float32Array(n), lum = new Float32Array(n).fill(-1);
+    const sA = Math.sin(A), cA = Math.cos(A), sB = Math.sin(B), cB = Math.cos(B);
+    const K2 = 5, K1 = Math.min(cols, rows * (LH / CW)) * K2 * 3 / (8 * 3) * 0.95;
+    for (let th = 0; th < 6.283; th += 0.05) {
+      const ct = Math.cos(th), st = Math.sin(th);
+      for (let ph = 0; ph < 6.283; ph += 0.018) {
+        const cp = Math.cos(ph), sp = Math.sin(ph);
+        const cx = 2 + ct, cy = st;                       // circle of radius 1 at distance 2
+        const px = cx * (cB * cp + sA * sB * sp) - cy * cA * sB;
+        const py = cx * (sB * cp - sA * cB * sp) + cy * cA * cB;
+        const pz = K2 + cA * cx * sp + cy * sA;
+        const ooz = 1 / pz;
+        const xp = Math.floor(cols / 2 + K1 * ooz * px);
+        const yp = Math.floor(rows / 2 - K1 * ooz * py * (CW / LH));
+        if (xp < 0 || xp >= cols || yp < 0 || yp >= rows) continue;
+        const L = cp * ct * sB - cA * ct * sp - sA * st + cB * (cA * st - ct * sA * sp);
+        const k = yp * cols + xp;
+        if (ooz > zb[k]) { zb[k] = ooz; lum[k] = L; }
+      }
+    }
+    x.clearRect(0, 0, W, H);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const L = lum[j * cols + i];
+      if (L < 0) continue;
+      const idx = Math.min(CHARS.length - 1, Math.floor(L * 8));
+      const b = 40 + idx * 5;
+      x.fillStyle = `hsl(${190 - idx * 9}, 90%, ${b}%)`;
+      x.fillText(CHARS[idx], i * CW + (W - cols * CW) / 2, j * LH + (H - rows * LH) / 2);
+    }
+    A += 0.04; B += 0.02;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

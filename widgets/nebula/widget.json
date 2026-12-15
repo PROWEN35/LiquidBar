@@ -1,0 +1,11 @@
+{
+  "id": "nebula",
+  "name": "Nebula",
+  "version": "2.0.0",
+  "author": "LiquidBar",
+  "description": "Glowing cosmic clouds made of noise folded into itself.",
+  "entry": "index.html",
+  "width": 340,
+  "height": 220,
+  "permissions": []
+}

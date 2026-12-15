@@ -1,0 +1,76 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  .frame { position: absolute; inset: 8px; border-radius: 18px; overflow: hidden; background: #000;
+           box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 8px 24px rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.12); }
+  canvas { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<div class="frame"><canvas id="c"></canvas></div>
+<script src="shader-runner.js"></script>
+<script>
+// Ray-traced black hole: each ray bends toward the hole as it travels (a simple
+// gravity integrator), so the accretion disk appears both in front of and wrapped
+// over the top of the shadow, like the famous Interstellar render.
+runShader(`
+float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5);
+  float b = fract(sin(dot(i + vec2(1, 0), vec2(127.1, 311.7))) * 43758.5);
+  float c = fract(sin(dot(i + vec2(0, 1), vec2(127.1, 311.7))) * 43758.5);
+  float d = fract(sin(dot(i + vec2(1, 1), vec2(127.1, 311.7))) * 43758.5);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+vec3 stars(vec3 d) {
+  vec3 p = floor(d * 140.0);
+  float h = hash(p);
+  return vec3(smoothstep(0.985, 1.0, h)) * (0.6 + 0.4 * hash(p + 3.0)) * vec3(0.8, 0.9, 1.0);
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * R) / R.y;
+  float a = T * 0.05 + (M.x - 0.5) * 0.8;
+  vec3 ro = vec3(sin(a) * 15.0, 1.6 + (M.y - 0.5) * 2.0, -cos(a) * 15.0);
+  vec3 fw = normalize(-ro), rt = normalize(cross(vec3(0, 1, 0), fw)), up = cross(fw, rt);
+  vec3 rd = normalize(fw * 1.9 + uv.x * rt + uv.y * up);
+
+  vec3 p = ro, col = vec3(0.0);
+  float alpha = 0.0;
+  bool swallowed = false;
+  for (int i = 0; i < 260; i++) {
+    float r = length(p);
+    if (r < 0.85) { swallowed = true; break; }
+    float dt = 0.04 + 0.06 * r;
+    rd = normalize(rd - normalize(p) * (0.95 / (r * r)) * dt);   // bend toward the hole
+    vec3 np = p + rd * dt;
+    if (p.y * np.y < 0.0) {                                      // crossed the disk plane
+      vec3 h = mix(p, np, p.y / (p.y - np.y));
+      float hr = length(h.xz);
+      if (hr > 1.7 && hr < 6.5) {
+        float ang = atan(h.z, h.x);
+        float swirl = noise(vec2(hr * 4.0, ang * 4.0 + T * 1.5 / hr)) * 0.6 + noise(vec2(hr * 11.0, ang * 9.0 + T * 2.5 / hr)) * 0.4;
+        float heat = smoothstep(6.5, 1.7, hr);
+        vec3 dc = mix(vec3(0.9, 0.3, 0.06), vec3(1.0, 0.92, 0.75), heat) * (0.35 + 1.4 * swirl) * (0.4 + 1.6 * heat);
+        float doppler = 1.0 + 0.7 * dot(normalize(vec3(-h.z, 0.0, h.x)), rd);   // approaching side is brighter
+        dc *= doppler;
+        float density = smoothstep(6.5, 5.0, hr) * smoothstep(1.7, 2.1, hr) * (0.55 + 0.45 * swirl);
+        col += dc * density * (1.0 - alpha);
+        alpha += density * (1.0 - alpha);
+      }
+    }
+    p = np;
+    if (r > 30.0) break;
+  }
+  if (!swallowed) col += stars(rd) * (1.0 - alpha);
+  // photon ring glow
+  col = 1.0 - exp(-col * 1.3);   // tone map
+  O = vec4(col, 1.0);
+}`, { scale: 0.6, fps: 30 });
+</script>
+</body>
+</html>

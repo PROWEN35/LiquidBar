@@ -1,0 +1,11 @@
+{
+  "id": "ascii-donut",
+  "name": "ASCII Donut",
+  "version": "2.0.0",
+  "author": "LiquidBar",
+  "description": "The legendary spinning 3D donut, drawn only with text characters.",
+  "entry": "index.html",
+  "width": 300,
+  "height": 250,
+  "permissions": []
+}

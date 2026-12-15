@@ -1,11 +1,11 @@
 {
   "id": "code-rain",
   "name": "Code Rain",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "LiquidBar",
-  "description": "Real source code pouring down in glowing columns. Click to change color.",
+  "description": "Digital rain in three depth layers of katakana and real code. Click to change color.",
   "entry": "index.html",
   "width": 320,
-  "height": 230,
+  "height": 240,
   "permissions": []
 }

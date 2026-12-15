@@ -1,0 +1,11 @@
+{
+  "id": "mandelbulb",
+  "name": "Mandelbulb",
+  "version": "2.0.0",
+  "author": "LiquidBar",
+  "description": "A raymarched 3D fractal that slowly morphs and turns. Floats on your desktop; move the mouse over it to orbit.",
+  "entry": "index.html",
+  "width": 320,
+  "height": 320,
+  "permissions": []
+}

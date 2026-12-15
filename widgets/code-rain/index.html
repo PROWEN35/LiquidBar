@@ -2,87 +2,84 @@
 <html>
 <head>
 <meta charset="utf-8">
-<link rel="stylesheet" href="glass.css">
 <style>
-  .glass { padding: 0; background: rgba(6, 10, 12, .72); }
-  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  .frame { position: absolute; inset: 8px; border-radius: 18px; overflow: hidden; background: rgba(2, 8, 5, .88);
+           box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 8px 24px rgba(0,0,0,.35); border: 1px solid rgba(120,255,170,.14); }
+  canvas { width: 100%; height: 100%; display: block; }
 </style>
 </head>
 <body>
-  <div class="glass"><canvas id="c"></canvas></div>
+<div class="frame"><canvas id="c"></canvas></div>
 <script>
-  // The rain is made of this page's own source code.
-  const SOURCE = document.documentElement.outerHTML.replace(/\s+/g, ' ');
-  const THEMES = [
-    { head: '#eafff2', tail: [108, 255, 176] },
-    { head: '#eaf6ff', tail: [110, 200, 255] },
-    { head: '#fff4e0', tail: [255, 186, 92] },
-    { head: '#ffe8f0', tail: [255, 110, 160] },
-  ];
+  // Digital rain in three depth layers: small, dim and soft in the distance; large,
+  // bright and sharp up close. Glyphs are half-width katakana mixed with this file's
+  // own source code, flickering as they fall. Click to cycle colours.
+  const SRC = document.documentElement.outerHTML.replace(/\s+/g, '');
+  const KANA = Array.from({ length: 56 }, (_, i) => String.fromCharCode(0xFF66 + i)).join('') + '0123456789';
+  const glyph = () => Math.random() < 0.55 ? KANA[(Math.random() * KANA.length) | 0] : SRC[(Math.random() * SRC.length) | 0];
+  const THEMES = [[110, 255, 160], [110, 210, 255], [255, 190, 100], [255, 110, 170]];
   let theme = +(localStorage.getItem('theme') || 0) % THEMES.length;
 
   const c = document.getElementById('c'), x = c.getContext('2d');
-  const D = devicePixelRatio || 1, FS = 13, LH = 15;
-  let W, H, cols = [];
+  const D = devicePixelRatio || 1;
+  let W, H, layers = [];
+  const LAYERS = [
+    { fs: 9, speed: 35, alpha: 0.35, blur: 1.2, density: 1.0 },
+    { fs: 12, speed: 60, alpha: 0.65, blur: 0.4, density: 0.8 },
+    { fs: 17, speed: 95, alpha: 1.0, blur: 0, density: 0.45 },
+  ];
 
   function fit() {
     const r = c.getBoundingClientRect();
     W = r.width; H = r.height;
     c.width = W * D; c.height = H * D;
     x.setTransform(D, 0, 0, D, 0, 0);
-    x.font = `${FS}px "Cascadia Mono", Consolas, monospace`;
-    x.textBaseline = 'top';
-    const n = Math.floor(W / (FS * 0.75));
-    cols = Array.from({ length: n }, (_, i) => newDrop(i, true));
+    layers = LAYERS.map(L => {
+      const n = Math.floor(W / (L.fs * 0.9) * L.density);
+      return { ...L, drops: Array.from({ length: n }, () => drop(L, true)) };
+    });
   }
-
-  function newDrop(i, scatter) {
-    const len = 6 + Math.floor(Math.random() * 18);
-    const start = Math.floor(Math.random() * (SOURCE.length - len));
-    return {
-      x: i * FS * 0.75 + 2,
-      y: scatter ? Math.random() * H * 1.5 - H * 0.5 : -Math.random() * H * 0.6,
-      speed: 40 + Math.random() * 90,
-      chars: SOURCE.slice(start, start + len).split('').reverse(),
-      len,
-    };
+  function drop(L, scatter) {
+    const len = 6 + ((Math.random() * 22) | 0);
+    return { x: Math.random() * W, y: scatter ? Math.random() * H * 1.4 - H * 0.4 : -Math.random() * H * 0.5,
+             v: L.speed * (0.7 + Math.random() * 0.6), len, g: Array.from({ length: len }, glyph) };
   }
+  addEventListener('resize', fit); fit();
 
   let last = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const [cr, cg, cb] = THEMES[theme];
     x.clearRect(0, 0, W, H);
-    const t = THEMES[theme];
-    for (let i = 0; i < cols.length; i++) {
-      const d = cols[i];
-      d.y += d.speed * dt;
-      if (Math.random() < 0.02) {
-        const k = Math.floor(Math.random() * d.len);
-        d.chars[k] = SOURCE[Math.floor(Math.random() * SOURCE.length)];
-      }
-      for (let k = 0; k < d.len; k++) {
-        const y = d.y - k * LH;
-        if (y < -LH || y > H) continue;
-        const ch = d.chars[k];
-        if (k === 0) {
-          x.shadowColor = `rgb(${t.tail})`; x.shadowBlur = 8;
-          x.fillStyle = t.head;
-        } else {
-          x.shadowBlur = 0;
-          const a = Math.pow(1 - k / d.len, 1.6);
-          x.fillStyle = `rgba(${t.tail[0]},${t.tail[1]},${t.tail[2]},${a})`;
+    for (const L of layers) {
+      x.font = `${L.fs}px "MS Gothic", "Cascadia Mono", monospace`;
+      x.textBaseline = 'top';
+      x.filter = L.blur ? `blur(${L.blur}px)` : 'none';
+      for (let i = 0; i < L.drops.length; i++) {
+        const d = L.drops[i];
+        d.y += d.v * dt;
+        if (Math.random() < 0.05) d.g[(Math.random() * d.len) | 0] = glyph();
+        for (let k = 0; k < d.len; k++) {
+          const y = d.y - k * L.fs;
+          if (y < -L.fs || y > H) continue;
+          if (k === 0) {
+            x.shadowColor = `rgb(${cr},${cg},${cb})`; x.shadowBlur = L.fs * 0.9;
+            x.fillStyle = `rgba(235,255,240,${L.alpha})`;
+          } else {
+            x.shadowBlur = 0;
+            const f = Math.pow(1 - k / d.len, 1.5);
+            x.fillStyle = `rgba(${cr},${cg},${cb},${f * L.alpha})`;
+          }
+          x.fillText(d.g[k], d.x, y);
         }
-        x.fillText(ch, d.x, y);
+        if (d.y - d.len * L.fs > H) L.drops[i] = drop(L, false);
       }
-      if (d.y - d.len * LH > H) cols[i] = newDrop(i, false);
     }
-    x.shadowBlur = 0;
+    x.filter = 'none'; x.shadowBlur = 0;
     requestAnimationFrame(frame);
   }
-
   document.addEventListener('click', () => { theme = (theme + 1) % THEMES.length; localStorage.setItem('theme', theme); });
-  addEventListener('resize', fit);
-  fit();
   requestAnimationFrame(frame);
 </script>
 </body>

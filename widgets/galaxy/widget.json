@@ -1,0 +1,11 @@
+{
+  "id": "galaxy",
+  "name": "Galaxy",
+  "version": "2.0.0",
+  "author": "LiquidBar",
+  "description": "A spiral galaxy of 26,000 stars turning slowly, floating on your desktop.",
+  "entry": "index.html",
+  "width": 360,
+  "height": 260,
+  "permissions": []
+}

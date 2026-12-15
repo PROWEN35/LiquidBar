@@ -1,0 +1,74 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  canvas { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+  // The Lorenz attractor: three tiny equations that never repeat. Several particles
+  // race along it leaving glowing comet tails while the whole butterfly turns in 3D.
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  const D = devicePixelRatio || 1;
+  let W, H;
+  function fit() { W = innerWidth; H = innerHeight; c.width = W * D; c.height = H * D; x.setTransform(D, 0, 0, D, 0, 0); }
+  addEventListener('resize', fit); fit();
+
+  const sigma = 10, rho = 28, beta = 8 / 3, TAIL = 900;
+  const walkers = Array.from({ length: 5 }, (_, i) => ({
+    p: [0.1 + i * 0.01, 0, 20 + i], trail: [], hue: 185 + i * 32,
+  }));
+  function step(p, dt) {
+    const [a, b, z] = p;
+    p[0] += sigma * (b - a) * dt;
+    p[1] += (a * (rho - z) - b) * dt;
+    p[2] += (a * b - beta * z) * dt;
+  }
+  // warm up so they start on the attractor
+  for (const w of walkers) for (let i = 0; i < 3000 + Math.random() * 2000; i++) step(w.p, 0.005);
+
+  function frame(ms) {
+    const t = ms / 1000;
+    x.clearRect(0, 0, W, H);
+    const ry = t * 0.2, cy = Math.cos(ry), sy = Math.sin(ry);
+    const s = Math.min(W, H) / 44;
+    const project = ([a, b, z]) => {
+      const X = a * cy - b * sy, Z = a * sy + b * cy;
+      const persp = 90 / (90 + Z);
+      return [W / 2 + X * s * persp, H / 2 + (25 - z) * s * persp * 0.95, persp];
+    };
+    x.globalCompositeOperation = 'lighter';
+    x.lineCap = 'round';
+    for (const w of walkers) {
+      for (let k = 0; k < 6; k++) { step(w.p, 0.004); w.trail.push([...w.p]); }
+      while (w.trail.length > TAIL) w.trail.shift();
+      let prev = null;
+      for (let i = 0; i < w.trail.length; i++) {
+        const q = project(w.trail[i]);
+        if (prev) {
+          const f = i / w.trail.length;
+          x.strokeStyle = `hsla(${w.hue + f * 40}, 95%, ${45 + f * 30}%, ${f * f * 0.85})`;
+          x.lineWidth = 0.6 + f * 1.6 * q[2];
+          x.beginPath(); x.moveTo(prev[0], prev[1]); x.lineTo(q[0], q[1]); x.stroke();
+        }
+        prev = q;
+      }
+      // glowing head
+      const h = project(w.p);
+      const g = x.createRadialGradient(h[0], h[1], 0, h[0], h[1], 9);
+      g.addColorStop(0, `hsla(${w.hue + 40}, 100%, 85%, 1)`);
+      g.addColorStop(1, `hsla(${w.hue}, 100%, 60%, 0)`);
+      x.fillStyle = g;
+      x.beginPath(); x.arc(h[0], h[1], 9, 0, Math.PI * 2); x.fill();
+    }
+    x.globalCompositeOperation = 'source-over';
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

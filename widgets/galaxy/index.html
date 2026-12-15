@@ -1,0 +1,65 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  canvas { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+  // A spiral galaxy of 26,000 stars with differential rotation (inner stars orbit
+  // faster), blue arms, pink star-forming knots, dark dust lanes and a warm core,
+  // seen at an angle and floating on the desktop.
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  const D = devicePixelRatio || 1;
+  let W, H;
+  function fit() { W = innerWidth; H = innerHeight; c.width = W * D; c.height = H * D; x.setTransform(D, 0, 0, D, 0, 0); }
+  addEventListener('resize', fit); fit();
+
+  const N = 26000, ARMS = 2;
+  const r = new Float32Array(N), a0 = new Float32Array(N), h = new Float32Array(N), col = [];
+  const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+  for (let i = 0; i < N; i++) {
+    const rr = Math.pow(Math.random(), 1.6);
+    const arm = i % ARMS;
+    r[i] = rr;
+    const field = Math.random() < 0.3;                      // a third of stars fill the disk between arms
+    a0[i] = field ? Math.random() * 6.283 : arm * Math.PI + Math.log(rr * 10 + 1) * 2.1 + gauss() * (0.55 + 0.35 * (1 - rr));
+    h[i] = gauss() * 0.03 * (1 - rr * 0.6);
+    const core = Math.exp(-rr * 7);
+    const pick = Math.random();
+    if (pick < 0.03 && rr > 0.25) col.push('rgba(255,120,170,'); // star-forming knots
+    else if (core > 0.4) col.push('rgba(255,226,180,');
+    else col.push(pick < 0.7 ? 'rgba(170,200,255,' : 'rgba(255,245,235,');
+  }
+
+  function frame(ms) {
+    const t = ms / 1000;
+    x.clearRect(0, 0, W, H);
+    const R = Math.min(W, H) * 0.5, tilt = 0.5, cx = W / 2, cy = H / 2;
+    // core glow
+    const g = x.createRadialGradient(cx, cy, 0, cx, cy, R * 0.45);
+    g.addColorStop(0, 'rgba(255,236,200,.95)'); g.addColorStop(0.25, 'rgba(255,190,140,.35)'); g.addColorStop(1, 'rgba(120,100,200,0)');
+    x.fillStyle = g;
+    x.save(); x.translate(cx, cy); x.scale(1, tilt); x.beginPath(); x.arc(0, 0, R * 0.45, 0, Math.PI * 2); x.fill(); x.restore();
+
+    x.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < N; i++) {
+      const ang = a0[i] + t * 0.12 / (r[i] + 0.12);         // differential rotation
+      const px = Math.cos(ang) * r[i], pz = Math.sin(ang) * r[i];
+      const sx = cx + px * R, sy = cy + (pz * tilt + h[i]) * R;
+      const near = 0.55 + 0.45 * (pz + 1) / 2;
+      x.fillStyle = col[i] + (0.10 + 0.22 * near) + ')';
+      const s = r[i] < 0.08 ? 1.4 : 1;
+      x.fillRect(sx, sy, s, s);
+    }
+    x.globalCompositeOperation = 'source-over';
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

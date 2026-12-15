@@ -1,0 +1,11 @@
+{
+  "id": "black-hole",
+  "name": "Black Hole",
+  "version": "2.0.0",
+  "author": "LiquidBar",
+  "description": "Light bending around a black hole with a glowing accretion disk, ray-traced live on your GPU.",
+  "entry": "index.html",
+  "width": 360,
+  "height": 240,
+  "permissions": []
+}

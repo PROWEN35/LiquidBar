@@ -1,0 +1,11 @@
+{
+  "id": "liquid-chrome",
+  "name": "Liquid Chrome",
+  "version": "2.0.0",
+  "author": "LiquidBar",
+  "description": "Mirror-metal blobs melting into each other, floating on your desktop.",
+  "entry": "index.html",
+  "width": 300,
+  "height": 300,
+  "permissions": []
+}

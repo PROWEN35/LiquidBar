@@ -1,11 +1,11 @@
 {
   "id": "rose",
   "name": "Rose",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "LiquidBar",
-  "description": "A rose drawn entirely in code, slowly blooming and swaying on your desktop. Petals drift down now and then.",
+  "description": "A 3D rose made of 180,000 lit points, slowly turning. Floats right on your desktop.",
   "entry": "index.html",
-  "width": 280,
-  "height": 360,
+  "width": 300,
+  "height": 320,
   "permissions": []
 }
