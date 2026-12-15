@@ -334,6 +334,86 @@ internal sealed class StickyStrand
         return (group.Children.Count > 0 ? group : null, shine.Children.Count > 0 ? shine : null, outlines);
     }
 
+    // ---------------------------------------------------------------- Liquid Glass scene
+
+    public readonly record struct GlassBlob(double X, double Y, double Rx, double Ry);
+    public readonly record struct GlassCap(Point A, double Ra, Point B, double Rb);
+
+    /// <summary>
+    /// Describe the thread as signed-distance primitives for the glass shader: capsules for the
+    /// thread and stubs, ellipses for the bar's bulge, bulbs, beads, droplets and ripples. The
+    /// shader melts them into the card with a smooth minimum, so it is all one piece of glass.
+    /// Most important pieces first (the host keeps 3 capsules and 8 blobs).
+    /// </summary>
+    public void Scene(Point b, Point t, double tipHalf, double k, List<GlassBlob> blobs, List<GlassCap> caps)
+    {
+        if (!Broken)
+        {
+            double L = Dist(b, t);
+            if (k < 0.02 || L < 1) return;
+            var c = Control(b, t);
+            double rm = Math.Max(0.9, RMid(L) * Math.Max(k, 0.5));
+            var m = Curve(b, c, t, SP);
+            caps.Add(new GlassCap(b, rm * 1.6 + 2, m, rm));
+            caps.Add(new GlassCap(m, rm, t, Math.Min(tipHalf * k, rm * 1.8 + 3)));
+            double tentH = TentHeight(k, _stretch);
+            if (tentH > 0.5) blobs.Add(new GlassBlob(TentX(b, t), b.Y, 22 + 40 * _stretch, tentH));
+            double wa = WaveAmp;
+            if (wa > 0.3)
+            {
+                double n = WaveCount(L);
+                for (int i = 0; i < 300 && blobs.Count < 6; i++)
+                {
+                    double s = i / 300.0;
+                    if (s < 0.12 || s > 0.9 || Math.Abs(s - SP) < 0.06) continue;
+                    double prev = Wave(s - 0.0033, L), here = Wave(s, L), next = Wave(s + 0.0033, L);
+                    if (here > prev && here >= next && here > 0.85)
+                    {
+                        var p = Curve(b, c, t, s);
+                        double r = rm * (1 + wa) + 3.2 * Smooth(0.7, 0.2, _thin);
+                        blobs.Add(new GlassBlob(p.X, p.Y, r, r));
+                    }
+                }
+            }
+            return;
+        }
+
+        if (_low > 0.002)
+        {
+            double end = SP * _low, grow = 1 - _low;
+            var tip = Curve(_b0, _c0, _t0, end);
+            double core = _rBreak + (R0 * 0.55 - _rBreak) * grow;
+            caps.Add(new GlassCap(_b0, core + 3, tip, core));
+            double br = _rBreak + 1.2 + 5 * grow;
+            blobs.Add(new GlassBlob(tip.X, tip.Y, br, br));
+        }
+        if (_up > 0.01)
+        {
+            var dir = _b0 - _t0;
+            if (dir.Length > 0) dir.Normalize();
+            var end = t + dir * (_len0 * (1 - SP) * _up);
+            double core = _rBreak + (R0 * 0.5 - _rBreak) * (1 - _up);
+            caps.Add(new GlassCap(t, Math.Min(tipHalf, core + 4), end, core));
+            double br = _rBreak + 1.2 + 4 * (1 - _up);
+            blobs.Add(new GlassBlob(end.X, end.Y, br, br));
+        }
+        if (_tentH > 0.4) blobs.Add(new GlassBlob(_tentX, b.Y, 22 + 40 * _stretch0, _tentH));
+        foreach (var d in _drops)
+        {
+            double r = d.R * (Cloud ? Math.Min(1, d.Life / 0.3) * 1.2 : 1);
+            double st = Cloud ? 1 : 1 + Math.Min(0.6, d.V.Length / 1400);
+            blobs.Add(new GlassBlob(d.P.X, d.P.Y, r / Math.Sqrt(st), r * st));
+        }
+        foreach (var r in _ripples)
+        {
+            double a = Amp(r);
+            if (a < 0.5) continue;
+            double dist = 30 + 230 * r.Age, ws = 10 + 16 * r.Age;
+            blobs.Add(new GlassBlob(r.X + dist, b.Y, ws * 1.3, a));
+            blobs.Add(new GlassBlob(r.X - dist, b.Y, ws * 1.3, a));
+        }
+    }
+
     // ---------------------------------------------------------------- look-aware builders
 
     /// <summary>A thread along the curve: a smooth liquid ribbon, or a chain of cloud puffs.</summary>

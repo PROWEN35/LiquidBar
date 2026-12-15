@@ -226,9 +226,15 @@ public static class App
         {
             _app.Dispatcher.BeginInvoke(async () =>
             {
-                _island ??= NewIsland();
-                _previewUntil = DateTime.UtcNow.AddMinutes(1);
-                await _island.DebugPullFilmAsync(pullFilm, MusicIsland.DemoArt());
+                try
+                {
+                    System.IO.Directory.CreateDirectory(pullFilm);
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(pullFilm, "log.txt"), "start " + DateTime.Now);
+                    _island ??= NewIsland();
+                    _previewUntil = DateTime.UtcNow.AddMinutes(1);
+                    await _island.DebugPullFilmAsync(pullFilm, MusicIsland.DemoArt());
+                }
+                catch (Exception ex) { System.IO.File.AppendAllText(System.IO.Path.Combine(pullFilm, "log.txt"), ex.ToString()); }
             }, DispatcherPriority.ApplicationIdle);
         }
 

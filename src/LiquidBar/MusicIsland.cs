@@ -85,6 +85,15 @@ internal sealed class MusicIsland : Window
     private readonly Path _shinePath = new() { IsHitTestVisible = false, Fill = new SolidColorBrush(Color.FromArgb(0xE6, 255, 255, 255)) };
     private readonly Path _outlinePath = new() { IsHitTestVisible = false };   // cartoon outline behind cloud puffs
     private Brush? _waterFill, _waterRim;
+
+    // Liquid Glass: GPU shader lensing the real desktop behind the window.
+    private Image? _glassImg;
+    private GlassEffect? _glass;
+    private BackdropCapture? _capture;
+    private WriteableBitmap? _backdrop, _frost;
+    private bool _haveBackdrop;
+    private readonly List<StickyStrand.GlassBlob> _blobs = new();
+    private readonly List<StickyStrand.GlassCap> _caps = new();
     private PullLook? _look;
     private readonly Grid _card = new();
     private readonly ScaleTransform _cardScale = new(1, 1);
@@ -171,6 +180,7 @@ internal sealed class MusicIsland : Window
 
         ApplyTheme(AlbumColors.Fallback, animate: false);
         BuildVisuals();
+        InitGlass();
         Content = _root;
 
         _collapseTimer.Tick += (_, _) => CollapseStep();
@@ -653,6 +663,7 @@ internal sealed class MusicIsland : Window
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
+        if (_glass != null) LiquidGlass.Exclude(_hwnd);   // never capture ourselves
         var ex = (long)Native.GetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE);
         Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE));
     }
@@ -1101,7 +1112,7 @@ internal sealed class MusicIsland : Window
         if (_hwnd == IntPtr.Zero) return;
         Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, (int)Math.Round(x), (int)Math.Round(y),
             (int)Math.Round(CanvasW * _scale), (int)Math.Round(CanvasH * _scale), Native.SWP_NOACTIVATE);
-        if (IsVisible && Visibility == Visibility.Visible)
+        if (_glass == null && IsVisible && Visibility == Visibility.Visible)
         {
             _shadow ??= new IslandShadow(CanvasW, CanvasH);
             _shadow.Follow(_hwnd, x, y, CanvasW * _scale, CanvasH * _scale);
@@ -1373,6 +1384,14 @@ internal sealed class MusicIsland : Window
         var neck = UpdateNeck(left, top, w, h);
 
         // Real glass: blur behind, clipped to exactly what we draw. The nub skips it so its glow can bloom.
+        if (_glass != null)
+        {
+            SetBlur(false);
+            double sw0 = w * _sx.X, sh0 = h * _sy.X;
+            var vis = new Rect(left + w / 2 * (1 - _sx.X), top + (_detached ? h / 2 : h) * (1 - _sy.X), sw0, sh0);
+            UpdateGlass(vis, r * Math.Min(_sx.X, _sy.X));
+            return;
+        }
         bool blur = !nub && _alpha.X > 0.3;
         SetBlur(blur);
         double sw = w * _sx.X, sh = h * _sy.X;
@@ -1401,6 +1420,109 @@ internal sealed class MusicIsland : Window
         {
             panel.Effect = null;
         }
+    }
+
+    // ================================================================ liquid glass
+
+    private void InitGlass()
+    {
+        if (Environment.GetEnvironmentVariable("LIQUIDBAR_NO_GLASS") == "1") return;
+        var ps = LiquidGlass.Compile();
+        if (ps == null) return;   // keep the old look
+        _glass = new GlassEffect(ps) { Frost = new ImageBrush(new WriteableBitmap(1, 1, 96, 96, PixelFormats.Bgra32, null)) };
+        _glassImg = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false, Effect = _glass,
+                                Source = new WriteableBitmap(1, 1, 96, 96, PixelFormats.Bgra32, null) };
+        _root.Children.Insert(0, _glassImg);
+        // The shader draws the glass now: drop the old fills, tints and rims; keep the content.
+        foreach (var el in _card.Children.OfType<UIElement>())
+            if (!ReferenceEquals(el, _compact) && !ReferenceEquals(el, _expanded)) el.Visibility = Visibility.Collapsed;
+        _neckPath.Visibility = _shinePath.Visibility = _outlinePath.Visibility = Visibility.Collapsed;
+        _capture = new BackdropCapture();
+        _capture.Frame += (buf, small, sw, sh, rect) => Dispatcher.BeginInvoke(() => OnBackdrop(buf, small, sw, sh, rect));
+    }
+
+    private void OnBackdrop(byte[] buf, byte[] small, int sw, int sh, Int32Rect r)
+    {
+        try
+        {
+            if (_glass == null || _glassImg == null) return;
+            if (!IsVisible || Visibility != Visibility.Visible) { _capture?.Stop(); return; }
+            if (_backdrop == null || _backdrop.PixelWidth != r.Width || _backdrop.PixelHeight != r.Height)
+            {
+                _backdrop = new WriteableBitmap(r.Width, r.Height, 96, 96, PixelFormats.Bgra32, null);
+                _glassImg.Source = _backdrop;
+            }
+            _backdrop.WritePixels(new Int32Rect(0, 0, r.Width, r.Height), buf, r.Width * 4, 0);
+            if (_frost == null || _frost.PixelWidth != sw || _frost.PixelHeight != sh)
+            {
+                _frost = new WriteableBitmap(sw, sh, 96, 96, PixelFormats.Bgra32, null);
+                _glass.Frost = new ImageBrush(_frost) { Stretch = Stretch.Fill };
+            }
+            _frost.WritePixels(new Int32Rect(0, 0, sw, sh), small, sw * 4, 0);
+            // Place the element exactly over the screen area these pixels came from.
+            double x = (r.X - _winX) / _scale, y = (r.Y - _winY) / _scale, w = r.Width / _scale, h = r.Height / _scale;
+            Canvas.SetLeft(_glassImg, x);
+            Canvas.SetTop(_glassImg, y);
+            _glassImg.Width = w;
+            _glassImg.Height = h;
+            _glass.Set(0, x, y, w, h);
+            _haveBackdrop = true;
+            _glass.Set(4, Environment.TickCount64 / 1000.0 % 1000, 1, 0, 0);
+        }
+        finally { _capture?.Consumed(); }
+    }
+
+    private void UpdateGlass(Rect card, double radius)
+    {
+        var g = _glass!;
+        bool nub = card.Height < 16;
+        var bb = card;
+        foreach (var c in _caps)
+        {
+            double m = Math.Max(c.Ra, c.Rb);
+            bb.Union(new Rect(c.A.X - m, c.A.Y - m, 2 * m, 2 * m));
+            bb.Union(new Rect(c.B.X - m, c.B.Y - m, 2 * m, 2 * m));
+        }
+        foreach (var e in _blobs) bb.Union(new Rect(e.X - e.Rx, e.Y - e.Ry, 2 * e.Rx, 2 * e.Ry));
+        bb.Inflate(34, 34);   // lensing reaches outside the shape; the shadow too
+        bb.Intersect(new Rect(0, 0, CanvasW, CanvasH));
+        if (bb.IsEmpty || bb.Width < 2 || bb.Height < 2) { _capture?.Stop(); return; }
+        bb = new Rect(Math.Floor(bb.X / 8) * 8, Math.Floor(bb.Y / 8) * 8, Math.Ceiling(bb.Width / 8) * 8 + 8, Math.Ceiling(bb.Height / 8) * 8 + 8);
+        bb.Intersect(new Rect(0, 0, CanvasW, CanvasH));
+
+        if (!_haveBackdrop)
+        {
+            Canvas.SetLeft(_glassImg!, bb.X); Canvas.SetTop(_glassImg!, bb.Y);
+            _glassImg!.Width = bb.Width; _glassImg.Height = bb.Height;
+            g.Set(0, bb.X, bb.Y, bb.Width, bb.Height);
+        }
+        ApplyLook(SettingsStore.Current.PullLook);
+        int look = _look switch { PullLook.Chrome => 1, PullLook.Cloud => 2, _ => 0 };
+        g.Set(1, card.X, card.Y, card.Width, card.Height);
+        double bevel = Math.Max(1.5, Math.Min(nub ? 3 : 18, Math.Min(card.Width, card.Height) / 2 - 1));
+        g.Set(2, radius, bevel, nub ? 1.5 : 16, 14);
+        g.Set(3, look, Math.Clamp(_alpha.X, 0, 1), 0.12, nub ? 0 : 0.85);
+        g.Set(4, Environment.TickCount64 / 1000.0 % 1000, _haveBackdrop ? 1 : 0, 0, 0);
+        for (int i = 0; i < 8; i++)
+        {
+            if (i < _blobs.Count) { var e = _blobs[i]; g.Set(5 + i, e.X, e.Y, e.Rx, e.Ry); }
+            else g.Set(5 + i, 0, 0, 0, 0);
+        }
+        for (int i = 0; i < 3; i++)
+        {
+            if (i < _caps.Count)
+            {
+                var c = _caps[i];
+                g.Set(13 + i * 2, c.A.X, c.A.Y, c.Ra, 1);
+                g.Set(14 + i * 2, c.B.X, c.B.Y, c.Rb, 0);
+            }
+            else { g.Set(13 + i * 2, 0, 0, 0, 0); g.Set(14 + i * 2, 0, 0, 0, 0); }
+        }
+
+        if (IsVisible && Visibility == Visibility.Visible && _alpha.X > 0.01)
+            _capture?.Request(new Int32Rect((int)Math.Round(_winX + bb.X * _scale), (int)Math.Round(_winY + bb.Y * _scale),
+                                            (int)Math.Round(bb.Width * _scale), (int)Math.Round(bb.Height * _scale)));
+        else _capture?.Stop();
     }
 
     /// <summary>Paint the thread as water, liquid chrome or cartoon cloud.</summary>
@@ -1466,6 +1588,8 @@ internal sealed class MusicIsland : Window
         _frameDt = 0;
         double k = Math.Clamp(_neck.X, 0, 1.2);
         bool showStrand = _strand.Broken ? _strand.Busy : k >= 0.02 && h >= 16 && !_detached;
+        _blobs.Clear();
+        _caps.Clear();
         if (!showStrand)
         {
             _neckPath.Data = null;
@@ -1484,6 +1608,11 @@ internal sealed class MusicIsland : Window
         ApplyLook(SettingsStore.Current.PullLook);
         if (_strand.Step(dt, b, t, _dragging && !_detached)) Snapped();
         double tipHalf = Math.Min(w * 0.14, 36);
+        if (_glass != null)
+        {
+            _strand.Scene(b, t, tipHalf, _strand.Broken ? 1 : k, _blobs, _caps);
+            return null;
+        }
         var (geo, shine, outlines) = _strand.Build(b, t, tipHalf, _strand.Broken ? 1 : k);
         _neckPath.Data = geo;
         _shinePath.Data = shine;
@@ -1548,6 +1677,9 @@ internal sealed class MusicIsland : Window
     {
         Directory.CreateDirectory(folder);
         Update(new MediaInfo(true, "Midnight City", "M83", "Hurry Up, We're Dreaming", true, true, true, 74, 243, art, null, "snap"));
+        _taskbarHidden = false;   // show it even if the taskbar is auto-hidden right now
+        PlaceDocked();
+        Visibility = Visibility.Visible;
         SetState(State.Expanded);
         await System.Threading.Tasks.Task.Delay(1500);
 
@@ -1578,7 +1710,8 @@ internal sealed class MusicIsland : Window
                 else if (!released) { released = true; EndDrag(); }
                 Kick();
                 await System.Threading.Tasks.Task.Delay(1);
-                if (n++ % 3 == 0) frames.Add(Frame((_winX - startX) / _scale, (_winY - startY) / _scale));
+                if (_glass != null) { var shot = await GrabScreenAsync(startX, startY); if (shot != null) frames.Add(shot); }
+                else if (n++ % 3 == 0) frames.Add(Frame((_winX - startX) / _scale, (_winY - startY) / _scale));
             }
             if (!released) EndDrag();
             _debugCursor = null;
@@ -1600,6 +1733,32 @@ internal sealed class MusicIsland : Window
             await System.Threading.Tasks.Task.Delay(1200);
         }
 
+        // Real screen grab: the glass is a GPU shader over live desktop pixels, which off-screen
+        // renders can't show. Freeze the backdrop, let the window be captured, grab, restore.
+        async System.Threading.Tasks.Task<BitmapSource?> GrabScreenAsync(double sx, double sy, double scale = 0.4)
+        {
+            if (_hwnd == IntPtr.Zero) return null;
+            if (_capture != null) _capture.Paused = true;
+            await System.Threading.Tasks.Task.Delay(30);
+            LiquidGlass.Exclude(_hwnd, false);
+            await System.Threading.Tasks.Task.Delay(90);
+            int pw = (int)(CanvasW * _scale), ph = (int)((CanvasH + 60) * _scale);
+            using var bmp = new System.Drawing.Bitmap(pw, ph);
+            using (var gr = System.Drawing.Graphics.FromImage(bmp)) gr.CopyFromScreen((int)sx, (int)sy, 0, 0, bmp.Size);
+            LiquidGlass.Exclude(_hwnd, true);
+            await System.Threading.Tasks.Task.Delay(30);
+            if (_capture != null) _capture.Paused = false;
+            var hb = bmp.GetHbitmap();
+            try
+            {
+                var src = Imaging.CreateBitmapSourceFromHBitmap(hb, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                var tile = new TransformedBitmap(src, new ScaleTransform(scale / _scale, scale / _scale));
+                tile.Freeze();
+                return tile;
+            }
+            finally { Native.DeleteObject(hb); }
+        }
+
         BitmapSource Frame(double ox, double oy)
         {
             var v = new DrawingVisual();
@@ -1618,6 +1777,18 @@ internal sealed class MusicIsland : Window
         }
 
         if (Enum.TryParse<PullLook>(Environment.GetEnvironmentVariable("LIQUIDBAR_PULL_LOOK"), out var look)) SettingsStore.Current.PullLook = look;
+        if (_glass != null)
+        {
+            await System.Threading.Tasks.Task.Delay(600);
+            var still = await GrabScreenAsync(_winX, _winY, 1.0);
+            if (still != null)
+            {
+                var enc0 = new PngBitmapEncoder();
+                enc0.Frames.Add(BitmapFrame.Create(still));
+                using var fs0 = File.Create(System.IO.Path.Combine(folder, "0-still.png"));
+                enc0.Save(fs0);
+            }
+        }
         await Run("1-slow-pull", t => t < 3.4 ? new Vector(60 * t / 3.4, -380 * t / 3.4) : null, 5.2);
         await Run("2-fast-yank", t => t < 0.12 ? new Vector(0, -260 * t / 0.12) : t < 1.0 ? new Vector(0, -260) : null, 1.5);
         await Run("3-let-go", t => t < 0.7 ? new Vector(14 * t, -110 * t / 0.7) : null, 1.8);
@@ -1651,6 +1822,7 @@ internal sealed class MusicIsland : Window
         if (_animating) CompositionTarget.Rendering -= OnRendering;
         StopMeter();
         _shadow?.Close();
+        _capture?.Dispose();
         Close();
     }
 }
