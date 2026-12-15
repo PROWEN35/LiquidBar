@@ -33,12 +33,82 @@ internal sealed class TaskbarEngine : IDisposable
 
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
         _timer.Tick += (_, _) => Apply();
+
+        // With "automatically hide the taskbar" on, follow the slide closely so nothing we
+        // draw lingers on screen (or spills onto the monitor next to it) after the bar hides.
+        _autoHideTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(30) };
+        _autoHideTimer.Tick += (_, _) => FollowAutoHide();
     }
+
+    private readonly DispatcherTimer _autoHideTimer;
+    private readonly Dictionary<IntPtr, Native.RECT> _homeMonitor = new();
+    private readonly HashSet<IntPtr> _hiddenBars = new();
+    private bool _autoHide;
+    private DateTime _autoHideCheckedAt = DateTime.MinValue;
+
+    /// <summary>Raised with the primary taskbar's visibility whenever it changes.</summary>
+    public event Action<bool>? PrimaryTaskbarShownChanged;
+    private bool _primaryShown = true;
 
     public void Start()
     {
         Apply();
         _timer.Start();
+    }
+
+    public static bool IsAutoHideEnabled()
+    {
+        var data = new Native.APPBARDATA { cbSize = Marshal.SizeOf<Native.APPBARDATA>() };
+        return ((uint)Native.SHAppBarMessage(Native.ABM_GETSTATE, ref data) & Native.ABS_AUTOHIDE) != 0;
+    }
+
+    /// <summary>
+    /// True when the taskbar is fully on its own monitor. An auto-hidden taskbar leaves only a
+    /// couple of pixels on screen and straddles the edge, so it is not inside any monitor.
+    /// </summary>
+    private bool IsShown(IntPtr taskbar)
+    {
+        if (!_autoHide) return true;
+        if (!Native.GetWindowRect(taskbar, out var r) || r.Height < 4) return false;
+
+        var monitor = Native.MonitorFromRect(ref r, Native.MONITOR_DEFAULTTONULL);
+        if (monitor != IntPtr.Zero)
+        {
+            var info = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
+            if (Native.GetMonitorInfo(monitor, ref info) && Inside(r, info.rcMonitor))
+            {
+                _homeMonitor[taskbar] = info.rcMonitor;
+                return true;
+            }
+        }
+        return _homeMonitor.TryGetValue(taskbar, out var home) && Inside(r, home);
+    }
+
+    private static bool Inside(Native.RECT r, Native.RECT m) =>
+        r.Left >= m.Left && r.Top >= m.Top && r.Right <= m.Right && r.Bottom <= m.Bottom;
+
+    private void FollowAutoHide()
+    {
+        if (!_autoHide) { _autoHideTimer.Stop(); return; }
+        bool reappeared = false;
+        foreach (var tb in FindTaskbars())
+        {
+            bool shown = IsShown(tb);
+            if (!shown)
+            {
+                if (_hiddenBars.Add(tb) && _overlays.TryGetValue(tb, out var o)) o.Sync(false, null, 0, default);
+            }
+            else if (_hiddenBars.Remove(tb))
+            {
+                reappeared = true;
+            }
+            if (tb == Native.FindWindow("Shell_TrayWnd", null) && shown != _primaryShown)
+            {
+                _primaryShown = shown;
+                PrimaryTaskbarShownChanged?.Invoke(shown);
+            }
+        }
+        if (reappeared) Apply();
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -71,6 +141,19 @@ internal sealed class TaskbarEngine : IDisposable
         var s = SettingsStore.Current;
         var taskbars = FindTaskbars();
 
+        if ((DateTime.UtcNow - _autoHideCheckedAt).TotalSeconds > 2)
+        {
+            _autoHideCheckedAt = DateTime.UtcNow;
+            bool was = _autoHide;
+            _autoHide = IsAutoHideEnabled();
+            if (_autoHide && !_autoHideTimer.IsEnabled) _autoHideTimer.Start();
+            if (!_autoHide && was)
+            {
+                _hiddenBars.Clear();
+                if (!_primaryShown) { _primaryShown = true; PrimaryTaskbarShownChanged?.Invoke(true); }
+            }
+        }
+
         bool useHelper = TapHelper.IsWindows11 && s.Win11Helper;
         if (useHelper && s.Mode != TaskbarMode.Normal)
         {
@@ -100,7 +183,9 @@ internal sealed class TaskbarEngine : IDisposable
 
             bool glass = mode == TaskbarMode.LiquidGlass && s.Sheen;
             bool border = !solid && s.Border != BorderStyle.Off;
-            bool wantOverlay = (glass || border) && monitor != fullscreenMonitor;
+            bool shown = IsShown(tb);
+            if (!shown) _hiddenBars.Add(tb); else _hiddenBars.Remove(tb);
+            bool wantOverlay = (glass || border) && monitor != fullscreenMonitor && shown;
             if (!_overlays.TryGetValue(tb, out var overlay))
             {
                 if (!wantOverlay) continue;
@@ -227,6 +312,7 @@ internal sealed class TaskbarEngine : IDisposable
         if (_restored) return;
         _restored = true;
         _timer.Stop();
+        _autoHideTimer.Stop();
         _shapes.ClearAll();
         foreach (var tb in FindTaskbars()) Send(tb, new Native.AccentPolicy { AccentState = Native.AccentState.Disabled });
         TapHelper.SetBackgroundHidden(false);

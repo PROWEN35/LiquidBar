@@ -1027,17 +1027,47 @@ internal sealed class MusicIsland : Window
         return true;
     }
 
+    private bool _taskbarHidden;
+
+    /// <summary>
+    /// Auto-hide support: while the taskbar is tucked away, a docked island hides with it and
+    /// comes back when the taskbar slides in. A pulled-off (floating) island stays put.
+    /// </summary>
+    public void SetTaskbarShown(bool shown)
+    {
+        _taskbarHidden = !shown;
+        if (_detached || _dragging || _state == State.Hidden || !IsVisible) return;
+        if (_taskbarHidden)
+        {
+            Visibility = Visibility.Hidden;
+            _shadow?.Hide();
+        }
+        else
+        {
+            PlaceDocked();
+            _alpha.X = 0; // fade back in rather than pop
+            Kick();
+        }
+    }
+
     private void PlaceDocked()
     {
+        if (_taskbarHidden)
+        {
+            // The taskbar rect is off-screen right now; don't follow it onto another monitor.
+            Visibility = Visibility.Hidden;
+            _shadow?.Hide();
+            return;
+        }
         if (!DockPosition(out var x, out var y, out var scale)) return;
         if (Math.Abs(scale - _scale) > 0.001) _regionKey = "";
         _scale = scale;
         _baseScreen = new Point(x + CanvasW / 2 * scale, y + CanvasH * scale);
-        MoveWindow(x, y);
         var tray = Native.FindWindow("Shell_TrayWnd", null);
         var fs = TaskbarEngine.FullscreenMonitor();
         bool fullscreen = fs != IntPtr.Zero && fs == Native.MonitorFromWindow(tray, Native.MONITOR_DEFAULTTONEAREST);
         Visibility = fullscreen ? Visibility.Hidden : Visibility.Visible;
+        MoveWindow(x, y);
         if (fullscreen) _shadow?.Hide();
     }
 

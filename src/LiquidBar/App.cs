@@ -18,6 +18,14 @@ public static class App
     internal static MediaBridge Media { get; } = new();
 
     private static MusicIsland? _island;
+    private static bool _taskbarShown = true;
+
+    private static MusicIsland NewIsland()
+    {
+        var island = new MusicIsland();
+        island.SetTaskbarShown(_taskbarShown);
+        return island;
+    }
 
     /// <summary>Push fresh media state shortly after a command so buttons feel instant.</summary>
     internal static async void PushMediaSoon()
@@ -30,7 +38,7 @@ public static class App
 
     public static void PreviewIsland()
     {
-        _island ??= new MusicIsland();
+        _island ??= NewIsland();
         _previewUntil = DateTime.UtcNow.AddSeconds(12);
         _island.Preview();
     }
@@ -49,7 +57,7 @@ public static class App
         var info = await Media.GetAsync();
         if (island)
         {
-            _island ??= new MusicIsland();
+            _island ??= NewIsland();
             _island.Update(info);
         }
         else if (_island != null)
@@ -97,6 +105,11 @@ public static class App
         var s = SettingsStore.Current;
 
         Engine = new TaskbarEngine();
+        Engine.PrimaryTaskbarShownChanged += shown =>
+        {
+            _taskbarShown = shown;
+            _island?.SetTaskbarShown(shown);
+        };
         Widgets = new WidgetManager();
         Widgets.SyncBundled(!s.FirstRunDone);
 
@@ -166,7 +179,7 @@ public static class App
         {
             _app.Dispatcher.BeginInvoke(async () =>
             {
-                _island ??= new MusicIsland();
+                _island ??= NewIsland();
                 _previewUntil = DateTime.UtcNow.AddMinutes(1);
                 await _island.DebugSnapshotsAsync(snapshotDir, MusicIsland.DemoArt());
             }, DispatcherPriority.ApplicationIdle);
