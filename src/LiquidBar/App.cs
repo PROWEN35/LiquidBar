@@ -221,6 +221,10 @@ public static class App
             }, DispatcherPriority.ApplicationIdle);
         }
 
+        var tbShot = Environment.GetEnvironmentVariable("LIQUIDBAR_TASKBAR_SHOT");
+        if (!string.IsNullOrEmpty(tbShot))
+            _app.Dispatcher.BeginInvoke(async () => await Engine.DebugTaskbarShotAsync(tbShot), DispatcherPriority.ApplicationIdle);
+
         var pullFilm = Environment.GetEnvironmentVariable("LIQUIDBAR_PULL_FILM");
         if (!string.IsNullOrEmpty(pullFilm))
         {

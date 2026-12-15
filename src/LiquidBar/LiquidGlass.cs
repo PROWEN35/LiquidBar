@@ -37,6 +37,7 @@ float4 C3   : register(c3);   // look (0 glass, 1 chrome, 2 cloud), alpha, dim, 
 float4 C4   : register(c4);   // time, ready, 0, 0
 float4 B[8] : register(c5);   // blobs: x, y, rx, ry (rx <= 0 off)
 float4 CAP[6] : register(c13);// capsules: (ax, ay, ra, on) (bx, by, rb, 0)
+float4 BOX[4] : register(c19);// extra rounded boxes (taskbar islands): x, y, w, h (w <= 0 off); radius = C2.x
 
 float sdBox(float2 p, float2 b, float r) { float2 q = abs(p) - b + r; return length(max(q, 0)) + min(max(q.x, q.y), 0) - r; }
 float sdEll(float2 p, float2 r) { r = max(r, 0.5); float k0 = length(p / r); float k1 = length(p / (r * r)); return k0 * (k0 - 1) / max(k1, 1e-4); }
@@ -48,16 +49,26 @@ float sdCap(float2 p, float2 a, float2 b, float ra, float rb)
 }
 float smin(float a, float b, float k) { k = max(k, 1e-3); float h = saturate(0.5 + 0.5 * (b - a) / k); return lerp(b, a, h) - k * h * (1 - h); }
 
+float boxD(float4 b, float2 p)
+{
+    float2 hs = b.zw * 0.5;
+    return sdBox(p - b.xy - hs, hs, min(C2.x, min(hs.x, hs.y)));
+}
+
+// The content area (card or islands), hard union: used for frost and dimming.
 float cardD(float2 p)
 {
-    float2 hs = CARD.zw * 0.5;
-    return sdBox(p - CARD.xy - hs, hs, min(C2.x, min(hs.x, hs.y)));
+    float d = CARD.z > 0 ? boxD(CARD, p) : 1e5;
+    [loop] for (int i = 0; i < 4; i++) if (BOX[i].z > 0) d = min(d, boxD(BOX[i], p));
+    return d;
 }
 
 float scene(float2 p)
 {
-    float d = cardD(p);
     float k = C2.w;
+    float d = CARD.z > 0 ? boxD(CARD, p) : 1e5;
+    // Islands melt into each other like liquid when they are close.
+    [loop] for (int b = 0; b < 4; b++) if (BOX[b].z > 0) d = smin(d, boxD(BOX[b], p), k);
     [loop] for (int i = 0; i < 3; i++)
     {
         float4 a = CAP[i * 2];
@@ -237,7 +248,7 @@ internal sealed class GlassEffect : ShaderEffect
 {
     public static readonly DependencyProperty InputProperty = RegisterPixelShaderSamplerProperty("Input", typeof(GlassEffect), 0, SamplingMode.Bilinear);
     public static readonly DependencyProperty FrostProperty = RegisterPixelShaderSamplerProperty("Frost", typeof(GlassEffect), 1, SamplingMode.Bilinear);
-    private static readonly DependencyProperty[] Regs = new DependencyProperty[19];
+    private static readonly DependencyProperty[] Regs = new DependencyProperty[23];
 
     static GlassEffect()
     {

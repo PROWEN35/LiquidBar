@@ -154,20 +154,51 @@ internal sealed class TaskbarEngine : IDisposable
 
     private readonly HashSet<IntPtr> _accentOff = new();
     private readonly Dictionary<IntPtr, TaskbarMode> _lastMode = new();
-    private readonly Dictionary<IntPtr, TaskbarMode> _accentNow = new();
+    private readonly Dictionary<IntPtr, int> _accentNow = new();
+    private readonly Dictionary<IntPtr, bool> _lastGlass = new();
+    private readonly Dictionary<IntPtr, TaskbarGlass> _glassBars = new();
 
     /// <summary>
     /// Set the glass accent. When it changes, Windows stops honouring the window's clip region
     /// for the glass, so the region is re-applied right after.
     /// </summary>
-    private void Accent(IntPtr tb, TaskbarMode mode, AppSettings s)
+    private void Accent(IntPtr tb, TaskbarMode mode, AppSettings s, bool glassBehind = false)
     {
-        SetAccent(tb, mode, s);
-        if (!_accentNow.TryGetValue(tb, out var was) || was != mode)
+        SetAccent(tb, mode, s, glassBehind);
+        int key = (int)mode + (glassBehind ? 100 : 0);
+        if (!_accentNow.TryGetValue(tb, out var was) || was != key)
         {
-            _accentNow[tb] = mode;
+            _accentNow[tb] = key;
             _shapes.Invalidate(tb);
         }
+    }
+
+    /// <summary>Debug only (LIQUIDBAR_TASKBAR_SHOT=file): photograph the primary taskbar's glass once it is showing.</summary>
+    public async System.Threading.Tasks.Task DebugTaskbarShotAsync(string file)
+    {
+        for (int i = 0; i < 200; i++)
+        {
+            await System.Threading.Tasks.Task.Delay(100);
+            var tb = Native.FindWindow("Shell_TrayWnd", null);
+            if (_glassBars.TryGetValue(tb, out var g) && g.IsVisible && IsShown(tb))
+            {
+                await System.Threading.Tasks.Task.Delay(1500);   // let a few backdrop frames arrive
+                await g.ShotAsync(file);
+                return;
+            }
+        }
+    }
+
+    /// <summary>Show, move or hide the Liquid Glass layer under a taskbar.</summary>
+    private void SyncGlass(IntPtr tb, bool want, List<System.Windows.Rect>? shape, double radius)
+    {
+        if (!_glassBars.TryGetValue(tb, out var g))
+        {
+            if (!want) return;
+            g = new TaskbarGlass(tb);
+            _glassBars[tb] = g;
+        }
+        g.Sync(want, shape, radius);
     }
 
     private static bool Inside(Native.RECT r, Native.RECT m) =>
@@ -186,8 +217,10 @@ internal sealed class TaskbarEngine : IDisposable
                 _shapes.Apply(tb, last.Shape, last.Radius, ClipToHome(tb, r));
                 // Glass off while tucked away, back on the moment it starts sliding out.
                 bool tucked = Tucked(tb, r);
+                bool lg = _lastGlass.TryGetValue(tb, out var g0) && g0;
                 if (tucked && _accentOff.Add(tb)) Accent(tb, TaskbarMode.Normal, SettingsStore.Current);
-                else if (!tucked && _accentOff.Remove(tb)) Accent(tb, _lastMode.TryGetValue(tb, out var lm) ? lm : SettingsStore.Current.Mode, SettingsStore.Current);
+                else if (!tucked && _accentOff.Remove(tb)) Accent(tb, _lastMode.TryGetValue(tb, out var lm) ? lm : SettingsStore.Current.Mode, SettingsStore.Current, lg);
+                if (_glassBars.ContainsKey(tb)) SyncGlass(tb, lg && !tucked, last.Shape, last.Radius);
             }
 
             bool shown = IsShown(tb);
@@ -275,7 +308,10 @@ internal sealed class TaskbarEngine : IDisposable
             _lastMode[tb] = mode;
             bool tucked = Tucked(tb, bounds);
             if (tucked) _accentOff.Add(tb); else _accentOff.Remove(tb);
-            Accent(tb, tucked ? TaskbarMode.Normal : mode, s);
+            // Liquid Glass: the taskbar goes fully clear and our own glass layer draws beneath it.
+            bool useGlass = mode == TaskbarMode.LiquidGlass && monitor != fullscreenMonitor && TaskbarGlass.Available;
+            _lastGlass[tb] = useGlass;
+            Accent(tb, tucked ? TaskbarMode.Normal : mode, s, useGlass);
 
             var target = solid ? null : _shapes.Compute(tb, bounds, s.Shape, s);
             List<System.Windows.Rect>? shape;
@@ -294,7 +330,8 @@ internal sealed class TaskbarEngine : IDisposable
             _lastShape[tb] = (shape, radius);
             _shapes.Apply(tb, shape, radius, ClipToHome(tb, bounds));
 
-            bool glass = mode == TaskbarMode.LiquidGlass && s.Sheen;
+            SyncGlass(tb, useGlass && !tucked, shape, radius);
+            bool glass = mode == TaskbarMode.LiquidGlass && s.Sheen && !useGlass;   // the shader draws its own highlights
             bool border = !solid && s.Border != BorderStyle.Off;
             bool shown = IsShown(tb);
             if (!shown) _hiddenBars.Add(tb); else _hiddenBars.Remove(tb);
@@ -313,6 +350,11 @@ internal sealed class TaskbarEngine : IDisposable
             _overlays[dead].Close();
             _overlays.Remove(dead);
         }
+        foreach (var dead in _glassBars.Keys.Where(h => !taskbars.Contains(h)).ToList())
+        {
+            _glassBars[dead].Close();
+            _glassBars.Remove(dead);
+        }
 
         if (useHelper) TapHelper.SetBackgroundHidden(anyEffect);
         else if (_tick % 25 == 0 && TapHelper.IsLoaded) TapHelper.SetBackgroundHidden(false);
@@ -330,10 +372,19 @@ internal sealed class TaskbarEngine : IDisposable
         return System.Windows.Media.Color.FromRgb((byte)(abgr & 0xFF), (byte)((abgr >> 8) & 0xFF), (byte)((abgr >> 16) & 0xFF));
     }
 
-    private static void SetAccent(IntPtr hwnd, TaskbarMode mode, AppSettings s)
+    private static void SetAccent(IntPtr hwnd, TaskbarMode mode, AppSettings s, bool glassBehind = false)
     {
         uint tint = ToAbgr(EffectiveTint(s), s.TintOpacity);
         var policy = new Native.AccentPolicy();
+        if (glassBehind && mode != TaskbarMode.Normal)
+        {
+            // Fully clear: our TaskbarGlass layer underneath draws the glass.
+            policy.AccentState = Native.AccentState.TransparentGradient;
+            policy.AccentFlags = 2;
+            policy.GradientColor = 0;
+            Send(hwnd, policy);
+            return;
+        }
         switch (mode)
         {
             case TaskbarMode.Normal:
@@ -414,6 +465,7 @@ internal sealed class TaskbarEngine : IDisposable
         if (fg == IntPtr.Zero || fg == Native.GetShellWindow()) return IntPtr.Zero;
         var cls = Native.ClassOf(fg);
         if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return IntPtr.Zero;
+        if (Native.IsZoomed(fg)) return IntPtr.Zero;   // maximized, not fullscreen (it covers the hidden taskbar's area with auto-hide on)
         if (!Native.GetWindowRect(fg, out var r)) return IntPtr.Zero;
         var mon = Native.MonitorFromWindow(fg, Native.MONITOR_DEFAULTTONEAREST);
         var info = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
@@ -434,6 +486,8 @@ internal sealed class TaskbarEngine : IDisposable
         TapHelper.SetBackgroundHidden(false);
         foreach (var o in _overlays.Values) o.Close();
         _overlays.Clear();
+        foreach (var g in _glassBars.Values) g.Close();
+        _glassBars.Clear();
     }
 
     public static void RestoreStatic()
