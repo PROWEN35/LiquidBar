@@ -235,6 +235,8 @@ public sealed class WidgetManager
         if (_windows.Remove(id, out var w)) w.Close();
     }
 
+    public bool AnyWants(string permission) => _windows.Values.Any(w => w.Manifest.Wants(permission));
+
     public void Broadcast(string permission, string json)
     {
         foreach (var w in _windows.Values)

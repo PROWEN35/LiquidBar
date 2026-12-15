@@ -1,30 +1,41 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace LiquidBar;
 
+internal readonly record struct OverlayLook(bool Glass, bool CursorGlow, BorderStyle Border, Color Tint);
+
 /// <summary>
-/// Click-through window laid over a taskbar. Draws the "liquid glass" highlights:
-/// a specular top edge, a soft vertical sheen and a glow that follows the cursor.
+/// Click-through window laid over a taskbar. Draws the "liquid glass" highlights
+/// (specular rim, sheen, cursor glow) and an optional animated border, following
+/// the taskbar's shape (full bar, floating bar or islands).
 /// </summary>
 internal sealed class SheenOverlay : Window
 {
     public IntPtr Target { get; }
 
     private IntPtr _hwnd;
+    private readonly Grid _root;
+    private readonly Rectangle _sheen;
     private readonly Rectangle _glow;
-    private readonly RadialGradientBrush _glowBrush;
+    private readonly Path _rim;
+    private readonly Path _border;
     private readonly DispatcherTimer _glowTimer;
     private double _glowX = -1000;
     private double _glowOpacity;
     private Native.RECT _rect;
-
-    public bool CursorGlow { get; set; } = true;
+    private string _shapeKey = "";
+    private BorderStyle _borderStyle = (BorderStyle)(-1);
+    private Color _borderTint;
+    private bool _cursorGlow;
 
     public SheenOverlay(IntPtr target)
     {
@@ -43,48 +54,47 @@ internal sealed class SheenOverlay : Window
         Width = 1;
         Height = 1;
 
-        var root = new Grid { IsHitTestVisible = false };
+        _root = new Grid { IsHitTestVisible = false };
 
         var sheen = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
         sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x38, 255, 255, 255), 0.0));
         sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x16, 255, 255, 255), 0.18));
         sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x05, 255, 255, 255), 0.55));
         sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x10, 255, 255, 255), 1.0));
-        root.Children.Add(new Rectangle { Fill = sheen });
+        _sheen = new Rectangle { Fill = sheen };
+        _root.Children.Add(_sheen);
 
-        _glowBrush = new RadialGradientBrush
+        var glowBrush = new RadialGradientBrush
         {
             GradientOrigin = new Point(0.5, 0.15),
             Center = new Point(0.5, 0.15),
             RadiusX = 0.5,
             RadiusY = 1.1,
         };
-        _glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x40, 255, 255, 255), 0.0));
-        _glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 1.0));
+        glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x40, 255, 255, 255), 0.0));
+        glowBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 1.0));
         _glow = new Rectangle
         {
             Width = 280,
             HorizontalAlignment = HorizontalAlignment.Left,
-            Fill = _glowBrush,
+            Fill = glowBrush,
             Opacity = 0,
             RenderTransform = new TranslateTransform(-1000, 0),
         };
-        root.Children.Add(_glow);
+        _root.Children.Add(_glow);
 
-        root.Children.Add(new Border
-        {
-            Height = 1,
-            VerticalAlignment = VerticalAlignment.Top,
-            Background = new LinearGradientBrush(
-                new GradientStopCollection
-                {
-                    new(Color.FromArgb(0x30, 255, 255, 255), 0),
-                    new(Color.FromArgb(0x90, 255, 255, 255), 0.5),
-                    new(Color.FromArgb(0x30, 255, 255, 255), 1),
-                }, 0),
-        });
+        // Specular rim: bright along the top edge, fading down the sides (refraction look).
+        var rimBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        rimBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xB0, 255, 255, 255), 0.0));
+        rimBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x18, 255, 255, 255), 0.5));
+        rimBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x40, 255, 255, 255), 1.0));
+        _rim = new Path { Stroke = rimBrush, StrokeThickness = 1 };
+        _root.Children.Add(_rim);
 
-        Content = root;
+        _border = new Path { StrokeThickness = 1.6, Visibility = Visibility.Collapsed };
+        _root.Children.Add(_border);
+
+        Content = _root;
 
         _glowTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
         _glowTimer.Tick += (_, _) => UpdateGlow();
@@ -99,7 +109,8 @@ internal sealed class SheenOverlay : Window
         Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, new IntPtr(ex));
     }
 
-    public void Sync(bool visible)
+    /// <param name="shape">Shape rectangles relative to the taskbar, physical px. Null = whole bar.</param>
+    public void Sync(bool visible, IReadOnlyList<Rect>? shape, double radius, OverlayLook look)
     {
         if (!visible || !Native.IsWindow(Target) || !Native.GetWindowRect(Target, out _rect) || _rect.Height < 8)
         {
@@ -111,8 +122,72 @@ internal sealed class SheenOverlay : Window
         if (!IsVisible) Show();
         Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, _rect.Left, _rect.Top, _rect.Width, _rect.Height,
             Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
-        if (CursorGlow && !_glowTimer.IsEnabled) _glowTimer.Start();
-        if (!CursorGlow) { _glowTimer.Stop(); _glow.Opacity = 0; }
+
+        UpdateShape(shape, radius);
+        _sheen.Visibility = _rim.Visibility = look.Glass ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBorder(look.Border, look.Tint);
+
+        _cursorGlow = look.Glass && look.CursorGlow;
+        if (_cursorGlow && !_glowTimer.IsEnabled) _glowTimer.Start();
+        if (!_cursorGlow) { _glowTimer.Stop(); _glow.Opacity = 0; }
+    }
+
+    private void UpdateShape(IReadOnlyList<Rect>? shape, double radius)
+    {
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var rects = shape ?? new[] { new Rect(0, 0, _rect.Width, _rect.Height) };
+        string key = string.Join(";", rects.Select(r => $"{r.X:0},{r.Y:0},{r.Width:0},{r.Height:0}")) + $"|{radius:0}|{scale}|{_rect.Width}x{_rect.Height}";
+        if (key == _shapeKey) return;
+        _shapeKey = key;
+
+        var group = new GeometryGroup { FillRule = FillRule.Nonzero };
+        var outline = new GeometryGroup { FillRule = FillRule.Nonzero };
+        double r = radius / scale;
+        foreach (var rect in rects)
+        {
+            var dip = new Rect(rect.X / scale, rect.Y / scale, rect.Width / scale, rect.Height / scale);
+            group.Children.Add(new RectangleGeometry(dip, r, r));
+            // Inset by half the stroke so borders sit inside the clip.
+            var inset = Rect.Inflate(dip, -0.8, -0.8);
+            if (inset.Width > 0 && inset.Height > 0) outline.Children.Add(new RectangleGeometry(inset, Math.Max(0, r - 0.8), Math.Max(0, r - 0.8)));
+        }
+        group.Freeze();
+        outline.Freeze();
+        _root.Clip = group;
+        _rim.Data = outline;
+        _border.Data = outline;
+    }
+
+    private void UpdateBorder(BorderStyle style, Color tint)
+    {
+        if (style == _borderStyle && tint == _borderTint) return;
+        _borderStyle = style;
+        _borderTint = tint;
+
+        if (style == BorderStyle.Off)
+        {
+            _border.Visibility = Visibility.Collapsed;
+            _border.Stroke = null;
+            return;
+        }
+
+        _border.Visibility = Visibility.Visible;
+        if (style == BorderStyle.Subtle)
+        {
+            _border.Stroke = new SolidColorBrush(Color.FromArgb(0x70, tint.R, tint.G, tint.B));
+            return;
+        }
+
+        // Rainbow: a rotating multi-stop gradient, like a Hyprland active border.
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+        var colors = new[] { "#33CCFF", "#9B5CFF", "#FF5CC8", "#FFB65C", "#5CFFB0", "#33CCFF" };
+        for (int i = 0; i < colors.Length; i++)
+            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(colors[i]), i / (double)(colors.Length - 1)));
+        var rotate = new RotateTransform(0, 0.5, 0.5);
+        brush.RelativeTransform = rotate;
+        _border.Stroke = brush;
+        rotate.BeginAnimation(RotateTransform.AngleProperty,
+            new DoubleAnimation(0, 360, TimeSpan.FromSeconds(8)) { RepeatBehavior = RepeatBehavior.Forever });
     }
 
     private void UpdateGlow()
@@ -123,7 +198,7 @@ internal sealed class SheenOverlay : Window
         double targetX = (cursor.X - _rect.Left) / scale - _glow.Width / 2;
 
         if (_glowX < -900) _glowX = targetX;
-        _glowX += (targetX - _glowX) * 0.22; // springy follow
+        _glowX += (targetX - _glowX) * 0.22;
         _glowOpacity += ((over ? 1.0 : 0.0) - _glowOpacity) * 0.12;
 
         ((TranslateTransform)_glow.RenderTransform).X = _glowX;

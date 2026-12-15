@@ -62,6 +62,15 @@ public partial class SettingsWindow : Window
         var s = SettingsStore.Current;
         foreach (var rb in ModePanel.Children.OfType<RadioButton>())
             rb.IsChecked = (string)rb.Tag == s.Mode.ToString();
+        foreach (var rb in ShapePanel.Children.OfType<RadioButton>())
+            rb.IsChecked = (string)rb.Tag == s.Shape.ToString();
+        foreach (var rb in BorderPanel.Children.OfType<RadioButton>())
+            rb.IsChecked = (string)rb.Tag == s.Border.ToString();
+        MarginSlider.Value = s.FloatMargin;
+        RadiusSlider.Value = s.CornerRadius;
+        MarginValue.Text = $"{s.FloatMargin}";
+        RadiusValue.Text = $"{s.CornerRadius}";
+        ShapeSliders.IsEnabled = s.Shape != TaskbarShape.Full;
         TintHex.Text = s.TintColor;
         TintSlider.Value = s.TintOpacity;
         TintValue.Text = $"{s.TintOpacity}%";
@@ -102,6 +111,38 @@ public partial class SettingsWindow : Window
             SettingsStore.Current.Mode = mode;
             App.SettingsChanged();
         }
+    }
+
+    private void Shape_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        if (Enum.TryParse<TaskbarShape>((string)((RadioButton)sender).Tag, out var shape))
+        {
+            SettingsStore.Current.Shape = shape;
+            ShapeSliders.IsEnabled = shape != TaskbarShape.Full;
+            App.SettingsChanged();
+        }
+    }
+
+    private void Border_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        if (Enum.TryParse<BorderStyle>((string)((RadioButton)sender).Tag, out var border))
+        {
+            SettingsStore.Current.Border = border;
+            App.SettingsChanged();
+        }
+    }
+
+    private void ShapeSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (MarginValue == null || RadiusValue == null) return;
+        MarginValue.Text = $"{(int)MarginSlider.Value}";
+        RadiusValue.Text = $"{(int)RadiusSlider.Value}";
+        if (_loading) return;
+        SettingsStore.Current.FloatMargin = (int)MarginSlider.Value;
+        SettingsStore.Current.CornerRadius = (int)RadiusSlider.Value;
+        App.SettingsChanged();
     }
 
     private void Swatch_Click(object sender, RoutedEventArgs e)

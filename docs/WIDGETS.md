@@ -32,7 +32,7 @@ Zip the folder (or its contents) and install it from **Settings → Widgets → 
 | `id` | Required. Lowercase letters, numbers, `.`, `_`, `-`. Max 64 chars. Installing a pack with an existing id replaces it. |
 | `entry` | HTML file to load, relative to the pack folder. |
 | `width`, `height` | Window size in pixels (60–1600 by 40–1200). The window is transparent, so leave a few pixels of margin for shadows. |
-| `permissions` | `"system"` sends live CPU, memory, disk, network and battery stats. |
+| `permissions` | `"system"`: live CPU, memory, disk, network and battery stats. `"processes"`: top processes by CPU, host name and OS. `"media"`: now-playing info and play/pause/next/previous. |
 
 ## The page
 
@@ -57,6 +57,17 @@ LiquidBar.on('system', s => {       // needs "system" permission; fires every 1.
   s.battery.present; s.battery.percent; s.battery.charging;
   s.uptimeSec;
 });
+LiquidBar.on('processes', p => {    // needs "processes"; every 3 s
+  p.host; p.os; p.total;
+  p.top;                            // [{ name, cpu, memMb, count }]
+});
+LiquidBar.on('media', m => {        // needs "media"; every 1.5 s
+  m.active; m.title; m.artist; m.album; m.playing;
+  m.position; m.duration;           // seconds
+  m.canNext; m.canPrevious;
+  m.thumbnail;                      // data: URL or null
+});
+LiquidBar.media('playpause');       // also 'next', 'previous'
 LiquidBar.openUrl('https://example.com'); // opens in the default browser (http/https only)
 LiquidBar.resize(320, 200);               // change the window size
 LiquidBar.menu();                          // open the widget menu

@@ -163,7 +163,8 @@ internal sealed class WidgetWindow : Window
     on(type, cb) { (subs[type] = subs[type] || []).push(cb); },
     openUrl(url) { wv.postMessage({ type: 'openUrl', url: String(url) }); },
     resize(width, height) { wv.postMessage({ type: 'resize', width: +width, height: +height }); },
-    menu() { wv.postMessage({ type: 'menu' }); }
+    menu() { wv.postMessage({ type: 'menu' }); },
+    media(action) { wv.postMessage({ type: 'media', action: String(action) }); }
   };
   wv.addEventListener('message', e => {
     const m = e.data; if (!m || !m.type) return;
@@ -201,6 +202,13 @@ internal sealed class WidgetWindow : Window
                     break;
                 case "menu":
                     ShowMenu();
+                    break;
+                case "media":
+                    if (Manifest.Wants("media") && root.TryGetProperty("action", out var action))
+                    {
+                        _ = App.Media.CommandAsync(action.GetString())
+                            .ContinueWith(_ => Dispatcher.InvokeAsync(App.PushMediaSoon));
+                    }
                     break;
                 case "openUrl":
                     if (root.TryGetProperty("url", out var u)) OpenExternal(u.GetString());

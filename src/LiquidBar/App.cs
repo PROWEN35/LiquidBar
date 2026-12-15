@@ -15,6 +15,14 @@ public static class App
 
     internal static TaskbarEngine Engine { get; private set; } = null!;
     internal static WidgetManager Widgets { get; private set; } = null!;
+    internal static MediaBridge Media { get; } = new();
+
+    /// <summary>Push fresh media state shortly after a command so buttons feel instant.</summary>
+    internal static async void PushMediaSoon()
+    {
+        await System.Threading.Tasks.Task.Delay(250);
+        Widgets.Broadcast("media", await Media.SnapshotJsonAsync());
+    }
     private static TrayIcon? _tray;
     private static SettingsWindow? _settings;
     private static Application _app = null!;
@@ -82,8 +90,19 @@ public static class App
         // SynchronizationContext to resume on the UI thread.
         _app.Dispatcher.BeginInvoke(Widgets.RestoreEnabled);
 
+        int statsTick = 0;
         var statsTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-        statsTimer.Tick += (_, _) => Widgets.Broadcast("system", SystemStats.SnapshotJson());
+        statsTimer.Tick += async (_, _) =>
+        {
+            statsTick++;
+            if (Widgets.AnyWants("system")) Widgets.Broadcast("system", SystemStats.SnapshotJson());
+            if (statsTick % 2 == 0 && Widgets.AnyWants("processes"))
+            {
+                var json = await System.Threading.Tasks.Task.Run(() => ProcessStats.SnapshotJson());
+                Widgets.Broadcast("processes", json);
+            }
+            if (Widgets.AnyWants("media")) Widgets.Broadcast("media", await Media.SnapshotJsonAsync());
+        };
         statsTimer.Start();
 
         using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);

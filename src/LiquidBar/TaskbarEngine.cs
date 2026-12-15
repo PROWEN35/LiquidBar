@@ -16,6 +16,7 @@ internal sealed class TaskbarEngine : IDisposable
 {
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<IntPtr, SheenOverlay> _overlays = new();
+    private readonly TaskbarShapes _shapes = new();
     private readonly HwndSource _messageWindow;
     private readonly uint _taskbarCreatedMsg;
     private bool _restored = true;
@@ -81,22 +82,32 @@ internal sealed class TaskbarEngine : IDisposable
         IntPtr fullscreenMonitor = FullscreenMonitor();
         bool anyEffect = false;
 
+        _shapes.SetScanning(s.Shape == TaskbarShape.Islands, taskbars);
+        var tint = TintColor(s);
+
         foreach (var tb in taskbars)
         {
             var monitor = Native.MonitorFromWindow(tb, Native.MONITOR_DEFAULTTONEAREST);
-            var mode = maximizedMonitors.Contains(monitor) ? TaskbarMode.Normal : s.Mode;
+            bool solid = maximizedMonitors.Contains(monitor);
+            var mode = solid ? TaskbarMode.Normal : s.Mode;
             anyEffect |= mode != TaskbarMode.Normal;
             SetAccent(tb, mode, s);
 
-            bool wantSheen = mode == TaskbarMode.LiquidGlass && s.Sheen && monitor != fullscreenMonitor;
+            Native.GetWindowRect(tb, out var bounds);
+            var shape = solid ? null : _shapes.Compute(tb, bounds, s.Shape, s);
+            double radius = TaskbarShapes.Radius(tb, shape, s);
+            _shapes.Apply(tb, shape, radius);
+
+            bool glass = mode == TaskbarMode.LiquidGlass && s.Sheen;
+            bool border = !solid && s.Border != BorderStyle.Off;
+            bool wantOverlay = (glass || border) && monitor != fullscreenMonitor;
             if (!_overlays.TryGetValue(tb, out var overlay))
             {
-                if (!wantSheen) continue;
+                if (!wantOverlay) continue;
                 overlay = new SheenOverlay(tb);
                 _overlays[tb] = overlay;
             }
-            overlay.CursorGlow = s.CursorGlow;
-            overlay.Sync(wantSheen);
+            overlay.Sync(wantOverlay, shape, radius, new OverlayLook(glass, s.CursorGlow, solid ? BorderStyle.Off : s.Border, tint));
         }
 
         foreach (var dead in _overlays.Keys.Where(h => !taskbars.Contains(h)).ToList())
@@ -110,6 +121,12 @@ internal sealed class TaskbarEngine : IDisposable
 
         _restored = false;
         _tick++;
+    }
+
+    private static System.Windows.Media.Color TintColor(AppSettings s)
+    {
+        uint abgr = ToAbgr(s.TintColor, 100);
+        return System.Windows.Media.Color.FromRgb((byte)(abgr & 0xFF), (byte)((abgr >> 8) & 0xFF), (byte)((abgr >> 16) & 0xFF));
     }
 
     private static void SetAccent(IntPtr hwnd, TaskbarMode mode, AppSettings s)
@@ -210,6 +227,7 @@ internal sealed class TaskbarEngine : IDisposable
         if (_restored) return;
         _restored = true;
         _timer.Stop();
+        _shapes.ClearAll();
         foreach (var tb in FindTaskbars()) Send(tb, new Native.AccentPolicy { AccentState = Native.AccentState.Disabled });
         TapHelper.SetBackgroundHidden(false);
         foreach (var o in _overlays.Values) o.Close();
@@ -218,6 +236,7 @@ internal sealed class TaskbarEngine : IDisposable
 
     public static void RestoreStatic()
     {
+        TaskbarShapes.ClearRegions(FindTaskbars());
         foreach (var tb in FindTaskbars()) Send(tb, new Native.AccentPolicy { AccentState = Native.AccentState.Disabled });
         TapHelper.SetBackgroundHidden(false);
     }
@@ -225,6 +244,7 @@ internal sealed class TaskbarEngine : IDisposable
     public void Dispose()
     {
         Restore();
+        _shapes.Dispose();
         _messageWindow.Dispose();
     }
 }

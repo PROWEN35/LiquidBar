@@ -1,0 +1,11 @@
+{
+  "id": "conky",
+  "name": "Conky",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Classic Linux-style text system monitor: host, uptime, CPU, RAM, disk, network and top processes, right on your wallpaper.",
+  "entry": "index.html",
+  "width": 300,
+  "height": 380,
+  "permissions": ["system", "processes"]
+}

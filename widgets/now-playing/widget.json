@@ -1,0 +1,11 @@
+{
+  "id": "now-playing",
+  "name": "Now Playing",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Album art, progress and controls for whatever is playing (Spotify, browsers, Media Player).",
+  "entry": "index.html",
+  "width": 360,
+  "height": 150,
+  "permissions": ["media"]
+}

@@ -1,0 +1,81 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* Conky look: no card, just text on the wallpaper with a soft shadow. */
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  body { font-family: "Cascadia Mono", "JetBrains Mono", Consolas, monospace; font-size: 12px; color: #e8ecf2;
+         text-shadow: 0 1px 3px rgba(0,0,0,.85), 0 0 1px rgba(0,0,0,.9); padding: 10px 12px; box-sizing: border-box; }
+  #clock { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 52px; font-weight: 300; line-height: 1; letter-spacing: -.02em; }
+  #date { font-size: 12px; color: #a9b4c4; margin: 2px 0 10px; letter-spacing: .12em; text-transform: uppercase; }
+  h3 { margin: 10px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .14em; color: #9cc3ff; display: flex; align-items: center; gap: 8px; }
+  h3::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(156,195,255,.6), transparent); }
+  .kv { display: flex; justify-content: space-between; }
+  .k { color: #a9b4c4; }
+  .bar { height: 3px; background: rgba(255,255,255,.15); margin: 3px 0 5px; }
+  .bar i { display: block; height: 100%; width: 0; background: #9cc3ff; box-shadow: 0 0 6px #9cc3ff; transition: width .8s; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 1px 0; white-space: nowrap; }
+  td.n { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+  td.r { text-align: right; color: #a9b4c4; }
+</style>
+</head>
+<body>
+  <div id="clock">--:--</div>
+  <div id="date"></div>
+
+  <h3>SYSTEM</h3>
+  <div class="kv"><span class="k">host</span><span id="host">–</span></div>
+  <div class="kv"><span class="k">uptime</span><span id="uptime">–</span></div>
+
+  <h3>CPU</h3>
+  <div class="kv"><span class="k">usage</span><span id="cpu">–</span></div>
+  <div class="bar"><i id="cpuBar"></i></div>
+  <div class="kv"><span class="k">ram</span><span id="ram">–</span></div>
+  <div class="bar"><i id="ramBar"></i></div>
+  <div class="kv"><span class="k">disk free</span><span id="disk">–</span></div>
+  <div class="kv"><span class="k">net</span><span id="net">–</span></div>
+
+  <h3>PROCESSES</h3>
+  <table id="procs"></table>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const pad = n => String(n).padStart(2, '0');
+  const speed = b => b > 1048576 ? (b / 1048576).toFixed(1) + 'M' : (b / 1024).toFixed(0) + 'K';
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function tick() {
+    const d = new Date();
+    $('clock').textContent = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    $('date').textContent = d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+
+  function onSystem(s) {
+    const u = s.uptimeSec, days = Math.floor(u / 86400), hrs = Math.floor(u % 86400 / 3600), mins = Math.floor(u % 3600 / 60);
+    $('uptime').textContent = (days ? days + 'd ' : '') + hrs + 'h ' + mins + 'm';
+    $('cpu').textContent = s.cpu.toFixed(0) + '%';
+    $('cpuBar').style.width = s.cpu + '%';
+    $('ram').textContent = (s.memUsed / 1073741824).toFixed(1) + ' / ' + (s.memTotal / 1073741824).toFixed(0) + 'G';
+    $('ramBar').style.width = s.memPercent + '%';
+    $('disk').textContent = s.disk.freeGb.toFixed(0) + 'G / ' + s.disk.totalGb.toFixed(0) + 'G';
+    $('net').textContent = '↓' + speed(s.net.downBps) + ' ↑' + speed(s.net.upBps);
+  }
+
+  function onProcesses(p) {
+    $('host').textContent = p.host;
+    $('procs').innerHTML = p.top.map(x =>
+      `<tr><td class="n">${esc(x.name)}${x.count > 1 ? ' ×' + x.count : ''}</td><td class="r">${x.cpu.toFixed(1)}%</td><td class="r">${x.memMb}M</td></tr>`
+    ).join('');
+  }
+
+  if (window.LiquidBar) {
+    LiquidBar.on('system', onSystem);
+    LiquidBar.on('processes', onProcesses);
+  }
+  tick();
+  setInterval(tick, 1000);
+</script>
+</body>
+</html>

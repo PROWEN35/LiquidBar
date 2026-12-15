@@ -15,6 +15,20 @@ public enum TaskbarMode
     LiquidGlass,
 }
 
+public enum TaskbarShape
+{
+    Full,
+    Floating,
+    Islands,
+}
+
+public enum BorderStyle
+{
+    Off,
+    Subtle,
+    Rainbow,
+}
+
 public sealed class WidgetState
 {
     public bool Enabled { get; set; }
@@ -32,6 +46,10 @@ public sealed class AppSettings
     public bool Sheen { get; set; } = true;
     public bool CursorGlow { get; set; } = true;
     public bool SolidWhenMaximized { get; set; }
+    public TaskbarShape Shape { get; set; } = TaskbarShape.Full;
+    public int FloatMargin { get; set; } = 10;   // px at 100% scale
+    public int CornerRadius { get; set; } = 14;  // px at 100% scale
+    public BorderStyle Border { get; set; } = BorderStyle.Off;
     public bool Win11Helper { get; set; }
     public bool Win11HelperAsked { get; set; }
     public bool FirstRunDone { get; set; }
