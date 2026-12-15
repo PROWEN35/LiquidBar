@@ -1,0 +1,11 @@
+{
+  "id": "rose",
+  "name": "Rose",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "A rose drawn entirely in code, slowly blooming and swaying on your desktop. Petals drift down now and then.",
+  "entry": "index.html",
+  "width": 280,
+  "height": 360,
+  "permissions": []
+}

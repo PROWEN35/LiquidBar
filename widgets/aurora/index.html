@@ -1,0 +1,65 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { padding: 0; background: linear-gradient(180deg, rgba(4, 10, 24, .85), rgba(10, 24, 40, .75)); }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+  <div class="glass"><canvas id="c"></canvas></div>
+<script>
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  const D = devicePixelRatio || 1;
+  let W, H, stars = [];
+  function fit() {
+    const r = c.getBoundingClientRect();
+    W = r.width; H = r.height;
+    c.width = W * D; c.height = H * D;
+    x.setTransform(D, 0, 0, D, 0, 0);
+    stars = Array.from({ length: 70 }, () => ({ x: Math.random() * W, y: Math.random() * H * 0.9, r: Math.random() * 1.1 + 0.2, p: Math.random() * 6 }));
+  }
+  addEventListener('resize', fit); fit();
+
+  const curtains = [
+    { hue: 145, y: 0.55, amp: 22, speed: 0.35, len: 0.012, height: 95 },
+    { hue: 170, y: 0.62, amp: 16, speed: 0.25, len: 0.017, height: 75 },
+    { hue: 290, y: 0.45, amp: 26, speed: 0.18, len: 0.009, height: 70 },
+  ];
+
+  function frame(ms) {
+    const t = ms / 1000;
+    x.clearRect(0, 0, W, H);
+    for (const s of stars) {
+      x.fillStyle = `rgba(255,255,255,${0.35 + 0.35 * Math.sin(t * 1.5 + s.p)})`;
+      x.beginPath(); x.arc(s.x, s.y, s.r, 0, Math.PI * 2); x.fill();
+    }
+    x.globalCompositeOperation = 'lighter';
+    for (const cu of curtains) {
+      // vertical light rays along a wavy baseline, fading upward
+      for (let px = 0; px <= W; px += 3) {
+        const base = H * cu.y + Math.sin(px * cu.len + t * cu.speed) * cu.amp + Math.sin(px * cu.len * 2.3 - t * cu.speed * 1.7) * cu.amp * 0.4;
+        const strength = 0.5 + 0.5 * Math.sin(px * 0.03 + t * 0.9 + cu.hue);
+        const h = cu.height * (0.6 + 0.4 * strength);
+        const g = x.createLinearGradient(0, base - h, 0, base + 8);
+        g.addColorStop(0, `hsla(${cu.hue}, 90%, 60%, 0)`);
+        g.addColorStop(0.75, `hsla(${cu.hue}, 90%, 62%, ${0.22 * strength + 0.08})`);
+        g.addColorStop(1, `hsla(${cu.hue + 20}, 100%, 75%, ${0.45 * strength + 0.1})`);
+        x.fillStyle = g;
+        x.fillRect(px, base - h, 3, h + 8);
+      }
+    }
+    x.globalCompositeOperation = 'source-over';
+    // treeline silhouette
+    x.fillStyle = 'rgba(2, 6, 12, .85)';
+    x.beginPath(); x.moveTo(0, H);
+    for (let px = 0; px <= W; px += 6) x.lineTo(px, H - 10 - Math.abs(Math.sin(px * 0.21)) * 12 - (px % 18 === 0 ? 8 : 0));
+    x.lineTo(W, H); x.fill();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

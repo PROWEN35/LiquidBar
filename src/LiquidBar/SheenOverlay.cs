@@ -140,22 +140,37 @@ internal sealed class SheenOverlay : Window
         if (key == _shapeKey) return;
         _shapeKey = key;
 
-        var group = new GeometryGroup { FillRule = FillRule.Nonzero };
-        var outline = new GeometryGroup { FillRule = FillRule.Nonzero };
+        // One merged outline of islands + liquid bridges, so the rim and border flow
+        // around the joined shape instead of drawing seams where islands meet.
         double r = radius / scale;
+        Geometry merged = Geometry.Empty;
         foreach (var rect in rects)
         {
             var dip = new Rect(rect.X / scale, rect.Y / scale, rect.Width / scale, rect.Height / scale);
-            group.Children.Add(new RectangleGeometry(dip, r, r));
-            // Inset by half the stroke so borders sit inside the clip.
-            var inset = Rect.Inflate(dip, -0.8, -0.8);
-            if (inset.Width > 0 && inset.Height > 0) outline.Children.Add(new RectangleGeometry(inset, Math.Max(0, r - 0.8), Math.Max(0, r - 0.8)));
+            merged = Geometry.Combine(merged, new RectangleGeometry(dip, r, r), GeometryCombineMode.Union, null);
         }
-        group.Freeze();
-        outline.Freeze();
-        _root.Clip = group;
-        _rim.Data = outline;
-        _border.Data = outline;
+        if (shape != null)
+        {
+            foreach (var poly in TaskbarShapes.Bridges(shape, radius))
+            {
+                var fig = new PathFigure { StartPoint = new Point(poly[0].X / scale, poly[0].Y / scale), IsClosed = true };
+                fig.Segments.Add(new PolyLineSegment(poly.Skip(1).Select(p => new Point(p.X / scale, p.Y / scale)), true));
+                var bridge = new PathGeometry(new[] { fig });
+                merged = Geometry.Combine(merged, bridge, GeometryCombineMode.Union, null);
+            }
+        }
+        merged.Freeze();
+        _root.Clip = merged;
+        _rim.Data = merged;     // stroke is centred on the edge; the clip keeps the inner half
+        _border.Data = merged;
+        _rim.StrokeThickness = 2;
+        _border.StrokeThickness = 3;
+    }
+
+    /// <summary>Shape-only update used while islands are animating.</summary>
+    public void SetShape(IReadOnlyList<Rect>? shape, double radius)
+    {
+        if (IsVisible) UpdateShape(shape, radius);
     }
 
     private void UpdateBorder(BorderStyle style, Color tint)

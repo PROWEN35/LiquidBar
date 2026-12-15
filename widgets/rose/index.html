@@ -1,0 +1,167 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  canvas { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+  // A side-view rose drawn entirely with bezier curves: a cup of back petals,
+  // a spiral heart, curled front petals that open with the "bloom", sepals,
+  // a swaying stem and the occasional falling petal.
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  const D = devicePixelRatio || 1;
+  let W, H;
+  function fit() { W = innerWidth; H = innerHeight; c.width = W * D; c.height = H * D; x.setTransform(D, 0, 0, D, 0, 0); }
+  addEventListener('resize', fit); fit();
+
+  const red = (l, a = 1) => `hsla(350, 82%, ${l}%, ${a})`;
+  function grad(y0, y1, stops) {
+    const g = x.createLinearGradient(0, y0, 0, y1);
+    stops.forEach(([o, col]) => g.addColorStop(o, col));
+    return g;
+  }
+  function edge(alpha) { x.strokeStyle = `rgba(255, 190, 200, ${alpha})`; x.lineWidth = 1; x.stroke(); }
+
+  function backPetal(cx, top, w) {
+    x.beginPath();
+    x.moveTo(cx - w * 0.5, 14);
+    x.bezierCurveTo(cx - w * 0.75, -18, cx - w * 0.45, top, cx, top + 2);
+    x.bezierCurveTo(cx + w * 0.45, top, cx + w * 0.75, -18, cx + w * 0.5, 14);
+    x.closePath();
+    x.fillStyle = grad(top, 14, [[0, red(52)], [0.5, red(36)], [1, red(18)]]);
+    x.fill(); edge(0.25);
+  }
+
+  function heart(open) {
+    // dark opening of the cup + a spiral of curled inner petal edges
+    x.fillStyle = red(16);
+    x.beginPath(); x.ellipse(0, -40, 30, 9 + open * 3, 0, 0, Math.PI * 2); x.fill();
+    for (let i = 0; i < 5; i++) {
+      const r = 26 - i * 5;
+      x.beginPath();
+      x.ellipse(i % 2 ? 2 : -2, -40 - i * 1.2, r, (9 + open * 3) * r / 30, 0, Math.PI * (i % 2 ? 0.1 : 1.1), Math.PI * (i % 2 ? 1.05 : 2.05));
+      x.strokeStyle = red(58 - i * 3, 0.95); x.lineWidth = 3.2 - i * 0.4; x.stroke();
+    }
+  }
+
+  function frontPetal(side, open) {
+    x.save();
+    x.translate(0, 26);
+    x.rotate(side * open * 0.16);
+    x.translate(0, -26);
+    x.beginPath();
+    x.moveTo(0, 28);
+    x.bezierCurveTo(side * -30, 26, side * -50, -4, side * -44, -32);
+    x.quadraticCurveTo(side * -34, -44 - open * 6, side * -6, -35);  // curled lip
+    x.bezierCurveTo(side * -10, -10, side * -4, 12, 0, 28);
+    x.closePath();
+    x.fillStyle = grad(-44, 28, [[0, red(66)], [0.35, red(50)], [1, red(26)]]);
+    x.fill(); edge(0.45);
+    // rolled-back lip highlight
+    x.beginPath();
+    x.moveTo(side * -44, -32);
+    x.quadraticCurveTo(side * -34, -44 - open * 6, side * -6, -35);
+    x.strokeStyle = 'rgba(255,210,215,.55)'; x.lineWidth = 1.6; x.stroke();
+    x.restore();
+  }
+
+  function middlePetal(open) {
+    x.beginPath();
+    x.moveTo(-24, 22);
+    x.bezierCurveTo(-30, 0, -22, -22 - open * 4, 0, -24 - open * 6);
+    x.bezierCurveTo(22, -22 - open * 4, 30, 0, 24, 22);
+    x.quadraticCurveTo(0, 34, -24, 22);
+    x.fillStyle = grad(-26, 30, [[0, red(70)], [0.4, red(55)], [1, red(30)]]);
+    x.fill(); edge(0.5);
+  }
+
+  function sepals() {
+    x.fillStyle = '#2f6b3a';
+    for (const s of [-1, 1, 0]) {
+      x.beginPath();
+      x.moveTo(0, 30);
+      x.quadraticCurveTo(s * 22, 34, s * 34 + (s === 0 ? 0 : 0), s === 0 ? 46 : 20);
+      x.quadraticCurveTo(s * 12, 36, 0, 30);
+      x.fill();
+    }
+    x.fillStyle = '#3c7d46';
+    x.beginPath(); x.ellipse(0, 33, 9, 6, 0, 0, Math.PI * 2); x.fill();
+  }
+
+  function leaf(px, py, rot, len) {
+    x.save(); x.translate(px, py); x.rotate(rot);
+    const g = x.createLinearGradient(0, 0, len, 0);
+    g.addColorStop(0, '#24552e'); g.addColorStop(1, '#55a35b');
+    x.fillStyle = g;
+    x.beginPath(); x.moveTo(0, 0);
+    x.quadraticCurveTo(len * 0.5, -len * 0.4, len, 0);
+    x.quadraticCurveTo(len * 0.5, len * 0.4, 0, 0);
+    x.fill();
+    x.strokeStyle = 'rgba(200,255,200,.25)'; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(0, 0); x.lineTo(len * 0.9, 0); x.stroke();
+    x.restore();
+  }
+
+  function drawHead(open) {
+    backPetal(-30, -58, 52);
+    backPetal(30, -58, 52);
+    backPetal(0, -66, 58);
+    heart(open);
+    middlePetal(open);
+    frontPetal(1, open);
+    frontPetal(-1, open);
+    sepals();
+  }
+
+  const falling = [];
+  function frame(ms) {
+    const t = ms / 1000;
+    x.clearRect(0, 0, W, H);
+    const sway = Math.sin(t * 0.6) * 5;
+    const head = { x: W / 2 + sway, y: H * 0.33 };
+
+    // stem
+    x.lineCap = 'round'; x.strokeStyle = '#2f6b3a'; x.lineWidth = 5;
+    x.beginPath(); x.moveTo(W / 2, H - 6);
+    x.bezierCurveTo(W / 2 - 14, H * 0.8, W / 2 + 14 + sway * 0.5, H * 0.58, head.x, head.y + 40);
+    x.stroke();
+    // thorns
+    x.fillStyle = '#2a5c33';
+    for (const [ty, s] of [[0.7, 1], [0.82, -1], [0.6, -1]]) {
+      x.beginPath(); x.moveTo(W / 2 + s * 1, H * ty); x.lineTo(W / 2 + s * 8, H * ty - 6); x.lineTo(W / 2 + s * 1, H * ty - 6); x.fill();
+    }
+    leaf(W / 2 - 4, H * 0.74, Math.PI + 0.55 + Math.sin(t * 0.8) * 0.06, 48);
+    leaf(W / 2 + 6, H * 0.62, -0.5 + Math.sin(t * 0.7 + 1) * 0.06, 40);
+
+    const open = 0.5 + 0.5 * Math.sin(t * 0.35);
+    x.save();
+    x.translate(head.x, head.y);
+    x.rotate(Math.sin(t * 0.6) * 0.05);
+    x.scale(1.35, 1.35);
+    drawHead(open);
+    x.restore();
+
+    if (Math.random() < 0.004 && falling.length < 3)
+      falling.push({ x: head.x + (Math.random() - 0.5) * 70, y: head.y - 20, r: Math.random() * 6, vr: (Math.random() - 0.5) * 2, life: 0 });
+    for (let i = falling.length - 1; i >= 0; i--) {
+      const p = falling[i];
+      p.life += 1 / 60; p.y += 0.7; p.x += Math.sin(p.life * 2) * 0.8; p.r += p.vr / 60;
+      x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.scale(1, 0.6 + 0.4 * Math.sin(p.life * 3));
+      x.globalAlpha = Math.max(0, 1 - p.y / H);
+      x.fillStyle = red(55);
+      x.beginPath(); x.ellipse(0, 0, 9, 6, 0, 0, Math.PI * 2); x.fill();
+      x.restore();
+      if (p.y > H) falling.splice(i, 1);
+    }
+    x.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -509,6 +509,17 @@
 
           <Border Style="{StaticResource Card}">
             <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE91B;"/>
+              <CheckBox x:Name="MatchBox" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="Option_Click"/>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Match wallpaper"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="Tint the glass with your wallpaper's main color, like real glass picking up what is behind it"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
               <TextBlock Style="{StaticResource RowIcon}" Text="&#xE706;"/>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="TintValue" Width="44" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{StaticResource TextSecondary}"/>

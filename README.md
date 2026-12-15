@@ -14,7 +14,10 @@ Glass taskbar styles, a music island and desktop widgets for Windows 10 and 11.
   <img src="docs/images/music-island.png" width="420" alt="Music island expanded"> <img src="docs/images/music-island-pull.png" width="420" alt="Pulling the music island off the taskbar">
 - **Tint:** any color, any strength.
 - **Smart:** can go solid while a window is maximized, and the highlights hide during fullscreen apps.
-- **Widgets:** install HTML widget packs from a `.zip`. Clock, System Monitor, Weather, Sticky Note, Calendar, Now Playing (album art and media controls, like an Eww/AGS music widget) and Conky (the classic Linux text system monitor) come built in. Drag them anywhere; right-click for options.
+- **Widgets:** install HTML widget packs from a `.zip`. Built in: Clock, System Monitor, Weather, Sticky Note, Calendar, Now Playing, Conky, plus ten animated code-art widgets: Code Rain (this widget's own source code pouring down), Rose, Terminal (types and runs code), Lava Lamp, Flow Field, Starfield, Game of Life, Sakura Tree, Harmonograph and Aurora. Drag them anywhere; drop one next to another and the two merge into a single slab of glass.
+  <img src="docs/images/code-art-widgets.png" width="760" alt="Code-art widgets">
+- **Liquid islands:** when apps open or close, taskbar islands glide to their new size on springs, and islands that come close grow a liquid bridge that thins and snaps as they separate.
+- **Match wallpaper:** tint the glass with your wallpaper's main color.
 - Runs from the tray. Exiting puts your taskbar back exactly as it was.
 
 ## Install

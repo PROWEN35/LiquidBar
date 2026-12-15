@@ -38,6 +38,32 @@ internal sealed class TaskbarEngine : IDisposable
         // draw lingers on screen (or spills onto the monitor next to it) after the bar hides.
         _autoHideTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(30) };
         _autoHideTimer.Tick += (_, _) => FollowAutoHide();
+
+        _animTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+        _animTimer.Tick += (_, _) => AnimateIslands();
+    }
+
+    private readonly IslandAnimator _animator = new();
+    private DispatcherTimer _animTimer = null!;
+    private DateTime _animLast;
+
+    /// <summary>~60 fps while islands are springing to a new layout; stops when they settle.</summary>
+    private void AnimateIslands()
+    {
+        var now = DateTime.UtcNow;
+        double dt = Math.Clamp((now - _animLast).TotalSeconds, 0.001, 0.05);
+        _animLast = now;
+        bool moving = _animator.Step(dt);
+        foreach (var tb in _lastShape.Keys.ToList())
+        {
+            var cur = _animator.Current(tb);
+            if (cur == null) continue;
+            double radius = _lastShape[tb].Radius;
+            _lastShape[tb] = (cur, radius);
+            if (Native.GetWindowRect(tb, out var r)) _shapes.Apply(tb, cur, radius, ClipToHome(tb, r));
+            if (_overlays.TryGetValue(tb, out var o)) o.SetShape(cur, radius);
+        }
+        if (!moving) _animTimer.Stop();
     }
 
     private readonly DispatcherTimer _autoHideTimer;
@@ -218,8 +244,20 @@ internal sealed class TaskbarEngine : IDisposable
             SetAccent(tb, mode, s);
 
             Native.GetWindowRect(tb, out var bounds);
-            var shape = solid ? null : _shapes.Compute(tb, bounds, s.Shape, s);
-            double radius = TaskbarShapes.Radius(tb, shape, s);
+            var target = solid ? null : _shapes.Compute(tb, bounds, s.Shape, s);
+            List<System.Windows.Rect>? shape;
+            if (target == null)
+            {
+                _animator.Clear(tb);
+                shape = null;
+            }
+            else
+            {
+                _animator.SetTarget(tb, target);
+                shape = _animator.Current(tb) ?? target;
+                if (_animator.Moving && !_animTimer.IsEnabled) { _animLast = DateTime.UtcNow; _animTimer.Start(); }
+            }
+            double radius = TaskbarShapes.Radius(tb, target, s);
             _lastShape[tb] = (shape, radius);
             _shapes.Apply(tb, shape, radius, ClipToHome(tb, bounds));
 
@@ -250,15 +288,18 @@ internal sealed class TaskbarEngine : IDisposable
         _tick++;
     }
 
+    /// <summary>Tint in use: the wallpaper's colour when "Match wallpaper" is on.</summary>
+    public static string EffectiveTint(AppSettings s) => s.MatchWallpaper ? WallpaperColor.Hex(s.TintColor) : s.TintColor;
+
     private static System.Windows.Media.Color TintColor(AppSettings s)
     {
-        uint abgr = ToAbgr(s.TintColor, 100);
+        uint abgr = ToAbgr(EffectiveTint(s), 100);
         return System.Windows.Media.Color.FromRgb((byte)(abgr & 0xFF), (byte)((abgr >> 8) & 0xFF), (byte)((abgr >> 16) & 0xFF));
     }
 
     private static void SetAccent(IntPtr hwnd, TaskbarMode mode, AppSettings s)
     {
-        uint tint = ToAbgr(s.TintColor, s.TintOpacity);
+        uint tint = ToAbgr(EffectiveTint(s), s.TintOpacity);
         var policy = new Native.AccentPolicy();
         switch (mode)
         {

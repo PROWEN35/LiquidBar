@@ -354,6 +354,45 @@ public sealed class WidgetManager
         }
     }
 
+    /// <summary>Debug only: install, show and capture the given widgets, then put things back.</summary>
+    public async Task DebugWidgetShotsAsync(string folder, string[] ids)
+    {
+        System.IO.Directory.CreateDirectory(folder);
+        foreach (var id in ids)
+        {
+            bool wasInstalled = Installed().Any(m => m.Id == id);
+            bool wasShown = _windows.ContainsKey(id);
+            if (!wasInstalled) InstallFromGallery(id);
+            if (!wasShown) await ShowAsync(id);
+            await Task.Delay(3500); // let the animation develop
+            if (_windows.TryGetValue(id, out var w))
+            {
+                var png = await w.CaptureAsync();
+                if (png != null)
+                {
+                    var b = w.Bounds;
+                    var v = new System.Windows.Media.DrawingVisual();
+                    using (var dc = v.RenderOpen())
+                    {
+                        dc.DrawRectangle(new System.Windows.Media.LinearGradientBrush(
+                            System.Windows.Media.Color.FromRgb(0x2A, 0x4E, 0x9E), System.Windows.Media.Color.FromRgb(0xC2, 0x6A, 0x8A), 30), null, new Rect(0, 0, b.Width, b.Height));
+                        var img = new System.Windows.Media.Imaging.BitmapImage();
+                        img.BeginInit(); img.StreamSource = new System.IO.MemoryStream(png); img.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; img.EndInit();
+                        dc.DrawImage(img, new Rect(0, 0, b.Width, b.Height));
+                    }
+                    var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)b.Width * 2, (int)b.Height * 2, 192, 192, System.Windows.Media.PixelFormats.Pbgra32);
+                    bmp.Render(v);
+                    var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                    using var fs = System.IO.File.Create(System.IO.Path.Combine(folder, id + ".png"));
+                    enc.Save(fs);
+                }
+            }
+            if (!wasShown) Hide(id);
+            if (!wasInstalled) Remove(id);
+        }
+    }
+
     /// <summary>Debug only: render clock + weather apart, reaching, and merged.</summary>
     public async Task DebugMergeAsync(string folder)
     {

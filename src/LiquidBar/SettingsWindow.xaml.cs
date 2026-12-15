@@ -140,6 +140,7 @@ public partial class SettingsWindow : Window
         GlowBox.IsChecked = s.CursorGlow;
         MaxBox.IsChecked = s.SolidWhenMaximized;
         IslandBox.IsChecked = s.MusicIsland;
+        MatchBox.IsChecked = s.MatchWallpaper;
         HelperBox.IsChecked = s.Win11Helper;
         HelperRow.Visibility = TapHelper.IsWindows11 ? Visibility.Visible : Visibility.Collapsed;
         StartupBox.IsChecked = StartupRegistration.IsEnabled;
@@ -251,6 +252,7 @@ public partial class SettingsWindow : Window
         s.CursorGlow = GlowBox.IsChecked == true;
         s.SolidWhenMaximized = MaxBox.IsChecked == true;
         s.MusicIsland = IslandBox.IsChecked == true;
+        s.MatchWallpaper = MatchBox.IsChecked == true;
         bool helperWas = s.Win11Helper;
         s.Win11Helper = HelperBox.IsChecked == true;
         if (s.Win11Helper && !helperWas) TapHelper.EnsureLoaded();

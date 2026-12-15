@@ -1,0 +1,11 @@
+{
+  "id": "code-rain",
+  "name": "Code Rain",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Real source code pouring down in glowing columns. Click to change color.",
+  "entry": "index.html",
+  "width": 320,
+  "height": 230,
+  "permissions": []
+}

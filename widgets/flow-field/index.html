@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { padding: 0; background: rgba(10, 12, 20, .70); }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+  <div class="glass"><canvas id="c"></canvas></div>
+<script>
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  const D = devicePixelRatio || 1;
+  let W, H;
+  function fit() {
+    const r = c.getBoundingClientRect();
+    W = r.width; H = r.height;
+    c.width = W * D; c.height = H * D;
+    x.setTransform(D, 0, 0, D, 0, 0);
+  }
+  addEventListener('resize', fit); fit();
+
+  // Smooth pseudo-noise from layered sines: cheap and good enough for currents.
+  const field = (px, py, t) =>
+    Math.sin(px * 0.011 + t * 0.3) * 1.6 + Math.cos(py * 0.013 - t * 0.2) * 1.4 +
+    Math.sin((px + py) * 0.006 + t * 0.15) * 1.2;
+
+  const N = 1400;
+  const ps = Array.from({ length: N }, () => ({ x: Math.random() * W, y: Math.random() * H, age: Math.random() * 200 }));
+
+  function frame(ms) {
+    const t = ms / 1000;
+    // Fade old trails toward transparent (not black) so the glass stays glass.
+    x.globalCompositeOperation = 'destination-out';
+    x.fillStyle = 'rgba(0,0,0,0.06)';
+    x.fillRect(0, 0, W, H);
+    x.globalCompositeOperation = 'lighter';
+    const hue = (t * 12) % 360;
+    for (const p of ps) {
+      const a = field(p.x, p.y, t);
+      const nx = p.x + Math.cos(a) * 1.1, ny = p.y + Math.sin(a) * 1.1;
+      const h = (hue + p.y / H * 90) % 360;
+      x.strokeStyle = `hsla(${h}, 90%, 65%, 0.35)`;
+      x.lineWidth = 0.8;
+      x.beginPath(); x.moveTo(p.x, p.y); x.lineTo(nx, ny); x.stroke();
+      p.x = nx; p.y = ny; p.age++;
+      if (p.x < 0 || p.x > W || p.y < 0 || p.y > H || p.age > 260) { p.x = Math.random() * W; p.y = Math.random() * H; p.age = 0; }
+    }
+    x.globalCompositeOperation = 'source-over';
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

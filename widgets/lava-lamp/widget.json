@@ -1,0 +1,11 @@
+{
+  "id": "lava-lamp",
+  "name": "Lava Lamp",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Glowing liquid blobs that rise, merge and split inside a glass lamp.",
+  "entry": "index.html",
+  "width": 190,
+  "height": 340,
+  "permissions": []
+}

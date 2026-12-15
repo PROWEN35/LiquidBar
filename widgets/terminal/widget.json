@@ -1,0 +1,11 @@
+{
+  "id": "terminal",
+  "name": "Terminal",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "A terminal that writes code line by line with syntax colors, then runs it.",
+  "entry": "index.html",
+  "width": 380,
+  "height": 240,
+  "permissions": []
+}

@@ -1,0 +1,11 @@
+{
+  "id": "aurora",
+  "name": "Aurora",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Northern lights rippling over a field of stars.",
+  "entry": "index.html",
+  "width": 360,
+  "height": 170,
+  "permissions": []
+}

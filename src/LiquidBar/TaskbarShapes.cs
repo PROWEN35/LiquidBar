@@ -60,6 +60,47 @@ internal sealed class TaskbarShapes : IDisposable
         return Math.Min(r, rects.Min(x => x.Height) / 2);
     }
 
+    /// <summary>
+    /// Liquid bridges: neighbouring islands that come close grow a pinched neck between
+    /// them, thick when they nearly touch and thinning to nothing as they separate.
+    /// Returned as polygons (same coordinate space as the rects).
+    /// </summary>
+    public static List<Point[]> Bridges(IReadOnlyList<Rect>? rects, double radius)
+    {
+        var result = new List<Point[]>();
+        if (rects == null || rects.Count < 2) return result;
+        var sorted = rects.OrderBy(r => r.Left).ToList();
+        double reach = Math.Max(24, radius * 2.6 + 10);
+        for (int i = 0; i + 1 < sorted.Count; i++)
+        {
+            Rect a = sorted[i], b = sorted[i + 1];
+            double gap = b.Left - a.Right;
+            if (gap <= 0 || gap >= reach) continue;
+            double k = 1 - gap / reach;                    // 0 far apart … 1 touching
+            double top = Math.Max(a.Top, b.Top), bottom = Math.Min(a.Bottom, b.Bottom);
+            double h = bottom - top, cy = (top + bottom) / 2;
+            double midH = h * Math.Pow(k, 1.4) * 0.92;     // neck thickness in the middle
+            if (midH < 2) continue;
+            double endH = h * (0.45 + 0.55 * k);
+            double x0 = a.Right - radius * 0.9, x1 = b.Left + radius * 0.9, mx = (x0 + x1) / 2;
+            // A symmetric quadratic passes halfway between its ends and its control point,
+            // so place the control so the curve's middle lands exactly on the neck thickness.
+            double endTop = cy - endH / 2, midTop = cy - midH / 2;
+            double ctrlTop = 2 * midTop - endTop, ctrlBottom = 2 * (cy + midH / 2) - (cy + endH / 2);
+            var pts = new List<Point>(26);
+            for (int s = 0; s <= 12; s++) pts.Add(Quad(new Point(x0, endTop), new Point(mx, ctrlTop), new Point(x1, endTop), s / 12.0));
+            for (int s = 0; s <= 12; s++) pts.Add(Quad(new Point(x1, cy + endH / 2), new Point(mx, ctrlBottom), new Point(x0, cy + endH / 2), s / 12.0));
+            result.Add(pts.ToArray());
+        }
+        return result;
+    }
+
+    private static Point Quad(Point p0, Point p1, Point p2, double t)
+    {
+        double u = 1 - t;
+        return new Point(u * u * p0.X + 2 * u * t * p1.X + t * t * p2.X, u * u * p0.Y + 2 * u * t * p1.Y + t * t * p2.Y);
+    }
+
     public static double Scale(IntPtr hwnd)
     {
         uint dpi = Native.GetDpiForWindow(hwnd);
@@ -97,6 +138,13 @@ internal sealed class TaskbarShapes : IDisposable
             foreach (var r in rects)
             {
                 var part = Native.CreateRoundRectRgn((int)r.Left, (int)r.Top, (int)r.Right + 1, (int)r.Bottom + 1, d, d);
+                Native.CombineRgn(region, region, part, Native.RGN_OR);
+                Native.DeleteObject(part);
+            }
+            foreach (var poly in Bridges(rects, radius))
+            {
+                var pts = poly.Select(p => new Native.POINT((int)Math.Round(p.X), (int)Math.Round(p.Y))).ToArray();
+                var part = Native.CreatePolygonRgn(pts, pts.Length, 2 /* WINDING */);
                 Native.CombineRgn(region, region, part, Native.RGN_OR);
                 Native.DeleteObject(part);
             }

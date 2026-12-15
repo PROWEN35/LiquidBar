@@ -1,0 +1,89 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { padding: 0; background: rgba(6, 10, 12, .72); }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+  <div class="glass"><canvas id="c"></canvas></div>
+<script>
+  // The rain is made of this page's own source code.
+  const SOURCE = document.documentElement.outerHTML.replace(/\s+/g, ' ');
+  const THEMES = [
+    { head: '#eafff2', tail: [108, 255, 176] },
+    { head: '#eaf6ff', tail: [110, 200, 255] },
+    { head: '#fff4e0', tail: [255, 186, 92] },
+    { head: '#ffe8f0', tail: [255, 110, 160] },
+  ];
+  let theme = +(localStorage.getItem('theme') || 0) % THEMES.length;
+
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  const D = devicePixelRatio || 1, FS = 13, LH = 15;
+  let W, H, cols = [];
+
+  function fit() {
+    const r = c.getBoundingClientRect();
+    W = r.width; H = r.height;
+    c.width = W * D; c.height = H * D;
+    x.setTransform(D, 0, 0, D, 0, 0);
+    x.font = `${FS}px "Cascadia Mono", Consolas, monospace`;
+    x.textBaseline = 'top';
+    const n = Math.floor(W / (FS * 0.75));
+    cols = Array.from({ length: n }, (_, i) => newDrop(i, true));
+  }
+
+  function newDrop(i, scatter) {
+    const len = 6 + Math.floor(Math.random() * 18);
+    const start = Math.floor(Math.random() * (SOURCE.length - len));
+    return {
+      x: i * FS * 0.75 + 2,
+      y: scatter ? Math.random() * H * 1.5 - H * 0.5 : -Math.random() * H * 0.6,
+      speed: 40 + Math.random() * 90,
+      chars: SOURCE.slice(start, start + len).split('').reverse(),
+      len,
+    };
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    x.clearRect(0, 0, W, H);
+    const t = THEMES[theme];
+    for (let i = 0; i < cols.length; i++) {
+      const d = cols[i];
+      d.y += d.speed * dt;
+      if (Math.random() < 0.02) {
+        const k = Math.floor(Math.random() * d.len);
+        d.chars[k] = SOURCE[Math.floor(Math.random() * SOURCE.length)];
+      }
+      for (let k = 0; k < d.len; k++) {
+        const y = d.y - k * LH;
+        if (y < -LH || y > H) continue;
+        const ch = d.chars[k];
+        if (k === 0) {
+          x.shadowColor = `rgb(${t.tail})`; x.shadowBlur = 8;
+          x.fillStyle = t.head;
+        } else {
+          x.shadowBlur = 0;
+          const a = Math.pow(1 - k / d.len, 1.6);
+          x.fillStyle = `rgba(${t.tail[0]},${t.tail[1]},${t.tail[2]},${a})`;
+        }
+        x.fillText(ch, d.x, y);
+      }
+      if (d.y - d.len * LH > H) cols[i] = newDrop(i, false);
+    }
+    x.shadowBlur = 0;
+    requestAnimationFrame(frame);
+  }
+
+  document.addEventListener('click', () => { theme = (theme + 1) % THEMES.length; localStorage.setItem('theme', theme); });
+  addEventListener('resize', fit);
+  fit();
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

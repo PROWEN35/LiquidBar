@@ -1,3 +1,5 @@
+using System.Linq;
+using System.Collections.Generic;
 using System;
 using System.Threading;
 using System.Windows;
@@ -159,6 +161,46 @@ public static class App
             (_, _) => _app.Dispatcher.BeginInvoke(() => ShowSettings()), null, -1, false);
 
         if (firstRun) _app.Dispatcher.BeginInvoke(() => ShowSettings(), DispatcherPriority.ApplicationIdle);
+
+        var bridgeShot = Environment.GetEnvironmentVariable("LIQUIDBAR_BRIDGE_SHOT");
+        if (!string.IsNullOrEmpty(bridgeShot))
+        {
+            // Debug: islands at several gaps, drawn with the same geometry the taskbar uses.
+            var v = new System.Windows.Media.DrawingVisual();
+            using (var dc = v.RenderOpen())
+            {
+                dc.DrawRectangle(new System.Windows.Media.LinearGradientBrush(
+                    System.Windows.Media.Color.FromRgb(0x2A, 0x4E, 0x9E), System.Windows.Media.Color.FromRgb(0xC2, 0x6A, 0x8A), 20), null, new Rect(0, 0, 640, 260));
+                int row = 0;
+                foreach (var gap in new[] { 4.0, 14, 26, 40 })
+                {
+                    var rects = new List<Rect> { new(40, 10 + row * 62, 220, 44), new(260 + gap, 10 + row * 62, 180, 44) };
+                    System.Windows.Media.Geometry g = System.Windows.Media.Geometry.Empty;
+                    foreach (var r in rects) g = System.Windows.Media.Geometry.Combine(g, new System.Windows.Media.RectangleGeometry(r, 14, 14), System.Windows.Media.GeometryCombineMode.Union, null);
+                    foreach (var poly in TaskbarShapes.Bridges(rects, 14))
+                    {
+                        var fig = new System.Windows.Media.PathFigure { StartPoint = poly[0], IsClosed = true };
+                        fig.Segments.Add(new System.Windows.Media.PolyLineSegment(poly.Skip(1), true));
+                        g = System.Windows.Media.Geometry.Combine(g, new System.Windows.Media.PathGeometry(new[] { fig }), System.Windows.Media.GeometryCombineMode.Union, null);
+                    }
+                    dc.DrawGeometry(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)),
+                        new System.Windows.Media.Pen(System.Windows.Media.Brushes.White, 1.2), g);
+                    row++;
+                }
+            }
+            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(1280, 520, 192, 192, System.Windows.Media.PixelFormats.Pbgra32);
+            bmp.Render(v);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using (var fs = System.IO.File.Create(bridgeShot)) enc.Save(fs);
+        }
+
+        var widgetShots = Environment.GetEnvironmentVariable("LIQUIDBAR_WIDGET_SHOTS"); // "folder|id1,id2"
+        if (!string.IsNullOrEmpty(widgetShots) && widgetShots.Contains('|'))
+        {
+            var parts = widgetShots.Split('|');
+            _app.Dispatcher.BeginInvoke(async () => await Widgets.DebugWidgetShotsAsync(parts[0], parts[1].Split(',')), DispatcherPriority.ApplicationIdle);
+        }
 
         var mergeShots = Environment.GetEnvironmentVariable("LIQUIDBAR_MERGE_SNAPSHOTS");
         if (!string.IsNullOrEmpty(mergeShots))
