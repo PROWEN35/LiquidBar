@@ -1,7 +1,7 @@
 {
   "id": "notes",
   "name": "Sticky Note",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "LiquidBar",
   "description": "A glass sticky note that saves as you type.",
   "entry": "index.html",

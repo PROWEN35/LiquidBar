@@ -85,7 +85,7 @@ internal sealed class MusicIsland : Window
     private readonly Grid _card = new();
     private readonly ScaleTransform _cardScale = new(1, 1);
     private readonly RectangleGeometry _clip = new();
-    private readonly Image _artBlur = new() { Stretch = Stretch.UniformToFill, Opacity = 0.38 };
+    private readonly Image _artBlur = new() { Stretch = Stretch.UniformToFill, Opacity = 0.28 };
     private readonly RadialGradientBrush _spec = new();
     private readonly Border _rim = new() { IsHitTestVisible = false };
     private readonly Border _innerRim = new() { IsHitTestVisible = false, Margin = new Thickness(1) };
@@ -604,23 +604,27 @@ internal sealed class MusicIsland : Window
             if (animate) stop.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(c, TimeSpan.FromMilliseconds(600)) { EasingFunction = EaseOut });
             else stop.Color = c;
         }
-        Set(_tintA, AlbumColors.WithAlpha(accent, 0x40), 0);
-        Set(_tintB, AlbumColors.WithAlpha(deep, 0xB4), 1);
-        Set(_rimBottom, AlbumColors.WithAlpha(accent, 0xB8), 1);
-        Set(_neckTop, AlbumColors.WithAlpha(deep, 0xC8), 0);
-        Set(_neckBottom, AlbumColors.WithAlpha(accent, 0x90), 1);
+        // Neutral graphite glass; the album colour is only a faint wash (the art supplies the colour).
+        var graphite = Color.FromRgb(0x1B, 0x1D, 0x23);
+        Set(_tintA, AlbumColors.WithAlpha(accent, 0x1E), 0);
+        Set(_tintB, AlbumColors.WithAlpha(graphite, 0xC0), 1);
+        Set(_rimBottom, Color.FromArgb(0x48, 255, 255, 255), 1);
+        Set(_neckTop, AlbumColors.WithAlpha(graphite, 0xD0), 0);
+        Set(_neckBottom, Color.FromArgb(0x70, 0x3A, 0x3D, 0x46), 1);
         Set(_artPhA, AlbumColors.WithAlpha(accent, 0xE0), 0);
         Set(_artPhB, AlbumColors.WithAlpha(deep, 0xF0), 1);
-        Set(_fillA, accent, 0);
+        Set(_fillA, Color.FromArgb(0xF0, 255, 255, 255), 0);
+        var ui = Color.FromArgb(0xF0, 255, 255, 255);              // controls stay white
+        var glow = Color.FromRgb((byte)((accent.R + 255 * 2) / 3), (byte)((accent.G + 255 * 2) / 3), (byte)((accent.B + 255 * 2) / 3));
         if (animate)
         {
-            _accentBrush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(accent, TimeSpan.FromMilliseconds(600)) { EasingFunction = EaseOut });
-            _nubGlow.BeginAnimation(DropShadowEffect.ColorProperty, new ColorAnimation(accent, TimeSpan.FromMilliseconds(600)));
+            _accentBrush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(ui, TimeSpan.FromMilliseconds(600)) { EasingFunction = EaseOut });
+            _nubGlow.BeginAnimation(DropShadowEffect.ColorProperty, new ColorAnimation(glow, TimeSpan.FromMilliseconds(600)));
         }
         else
         {
-            _accentBrush.Color = accent;
-            _nubGlow.Color = accent;
+            _accentBrush.Color = ui;
+            _nubGlow.Color = glow;
         }
     }
 
@@ -855,21 +859,6 @@ internal sealed class MusicIsland : Window
         _nubGlow.Opacity = 0.35 + 0.65 * _glowLevel;
         _nubGlow.BlurRadius = 10 + 16 * _glowLevel;
 
-        // Beat: a jump well above the running average gives the glass a little jelly wobble.
-        _energyAvg += (level - _energyAvg) * Math.Min(1, 2.5 * dt);
-        var now = DateTime.UtcNow;
-        if (level > 0.22 && level > _energyAvg * 1.3 && (now - _lastBeat).TotalMilliseconds > 220 && !_dragging)
-        {
-            _lastBeat = now;
-            double punch = Math.Min(1, (level - _energyAvg) * 3);
-            switch (_state)
-            {
-                case State.Nub: _w.V += 90 * punch; break;
-                case State.Compact: _sy.V += 0.55 * punch; _sx.V -= 0.25 * punch; break;
-                case State.Expanded: _sy.V += 0.22 * punch; break;
-            }
-            Kick();
-        }
     }
 
     private static string Fmt(double s)
@@ -1016,11 +1005,11 @@ internal sealed class MusicIsland : Window
                 _compactOpacity.Target = 0; _expandedOpacity.Target = 1;
                 SyncVolume();
                 // Squash & stretch: it bulges sideways first, then rises — like a droplet swelling.
-                _sx.V += 1.1;
-                _sy.V -= 0.9;
+                _sx.V += 0.45;
+                _sy.V -= 0.35;
                 break;
         }
-        if (state == State.Compact) _sy.V += 0.6;
+        if (state == State.Compact) _sy.V += 0.25;
         Kick();
     }
 

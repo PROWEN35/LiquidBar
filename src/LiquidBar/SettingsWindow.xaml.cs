@@ -16,14 +16,36 @@ public partial class SettingsWindow : Window
 {
     private bool _loading;
 
-    private sealed record WidgetRow(string Id, string Name, string Meta, string Description, bool IsShown);
+    private sealed record WidgetRow(string Id, string Name, string Meta, string Description, bool IsShown)
+    {
+        public string Glyph => Id switch
+        {
+            "clock" => "",
+            "calendar" => "",
+            "notes" => "",
+            "weather" => "",
+            "system-monitor" => "",
+            "conky" => "",
+            "now-playing" => "",
+            _ => "",
+        };
+    }
 
     public SettingsWindow()
     {
         InitializeComponent();
+        ApplySystemAccent();
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
         VersionText.Text = $"Version {version}";
-        AboutText.Text = $"LiquidBar {version}. Liquid glass taskbar and HTML desktop widgets for Windows. MIT licensed.";
+        AboutText.Text = $"Version {version} · Glass taskbar styles and desktop widgets for Windows · MIT License";
+        try
+        {
+            using var icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+            if (icon != null)
+                AppIcon.Source = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty,
+                    System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+        }
+        catch { }
         LoadValues();
         App.Widgets.Changed += RefreshWidgets;
         Closed += (_, _) => App.Widgets.Changed -= RefreshWidgets;
@@ -35,6 +57,43 @@ public partial class SettingsWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         int dark = 1;
         Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+        int caption = 0x00202020; // COLORREF: title bar blends into the page
+        Native.DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, ref caption, sizeof(int));
+    }
+
+    /// <summary>Use the Windows accent colour (dark-theme variant), like built-in Settings.</summary>
+    private void ApplySystemAccent()
+    {
+        try
+        {
+            var ui = new Windows.UI.ViewManagement.UISettings();
+            var c = ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.AccentLight2);
+            Resources["Accent"] = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B));
+        }
+        catch { }
+    }
+
+    /// <summary>Debug only: render each page to PNG for design review.</summary>
+    public async System.Threading.Tasks.Task RenderPagesAsync(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        foreach (var page in new[] { "taskbar", "widgets", "general" })
+        {
+            ShowPage(page);
+            await System.Threading.Tasks.Task.Delay(700);
+            UpdateLayout();
+            var content = (FrameworkElement)Content;
+            int w = (int)content.ActualWidth, h = (int)content.ActualHeight;
+            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            var bg = new DrawingVisual();
+            using (var dc = bg.RenderOpen()) dc.DrawRectangle(Background, null, new Rect(0, 0, w, h));
+            bmp.Render(bg);
+            bmp.Render(content);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using var fs = File.Create(System.IO.Path.Combine(folder, $"settings-{page}.png"));
+            enc.Save(fs);
+        }
     }
 
     public void ShowPage(string page)
@@ -61,7 +120,7 @@ public partial class SettingsWindow : Window
         _loading = true;
         var s = SettingsStore.Current;
         foreach (var rb in ModePanel.Children.OfType<RadioButton>())
-            rb.IsChecked = (string)rb.Tag == s.Mode.ToString();
+            rb.IsChecked = rb.Uid == s.Mode.ToString();
         foreach (var rb in ShapePanel.Children.OfType<RadioButton>())
             rb.IsChecked = (string)rb.Tag == s.Shape.ToString();
         foreach (var rb in BorderPanel.Children.OfType<RadioButton>())
@@ -80,7 +139,7 @@ public partial class SettingsWindow : Window
         MaxBox.IsChecked = s.SolidWhenMaximized;
         IslandBox.IsChecked = s.MusicIsland;
         HelperBox.IsChecked = s.Win11Helper;
-        HelperBox.Visibility = TapHelper.IsWindows11 ? Visibility.Visible : Visibility.Collapsed;
+        HelperRow.Visibility = TapHelper.IsWindows11 ? Visibility.Visible : Visibility.Collapsed;
         StartupBox.IsChecked = StartupRegistration.IsEnabled;
         UpdateHelperStatus();
         RefreshWidgets();
@@ -89,8 +148,8 @@ public partial class SettingsWindow : Window
 
     private void UpdateHelperStatus()
     {
-        if (!SettingsStore.Current.Win11Helper) HelperStatus.Text = "Off";
-        else if (TapHelper.IsLoaded) HelperStatus.Text = "Active";
+        if (!SettingsStore.Current.Win11Helper) HelperStatus.Text = "";
+        else if (TapHelper.IsLoaded) HelperStatus.Text = "Status: active";
         else HelperStatus.Text = TapHelper.LastError != null ? $"Not loaded: {TapHelper.LastError}" : "Loading…";
     }
 
@@ -107,7 +166,7 @@ public partial class SettingsWindow : Window
     private void Mode_Checked(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
-        if (Enum.TryParse<TaskbarMode>((string)((RadioButton)sender).Tag, out var mode))
+        if (Enum.TryParse<TaskbarMode>(((RadioButton)sender).Uid, out var mode))
         {
             SettingsStore.Current.Mode = mode;
             App.SettingsChanged();

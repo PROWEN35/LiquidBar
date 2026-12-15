@@ -147,6 +147,20 @@ public static class App
 
         if (firstRun) _app.Dispatcher.BeginInvoke(() => ShowSettings(), DispatcherPriority.ApplicationIdle);
 
+        var trayShot = Environment.GetEnvironmentVariable("LIQUIDBAR_TRAY_SNAPSHOT");
+        if (!string.IsNullOrEmpty(trayShot))
+            _app.Dispatcher.BeginInvoke(async () => await _tray!.DebugRenderAsync(trayShot), DispatcherPriority.ApplicationIdle);
+
+        var settingsShots = Environment.GetEnvironmentVariable("LIQUIDBAR_SETTINGS_SNAPSHOTS");
+        if (!string.IsNullOrEmpty(settingsShots))
+        {
+            _app.Dispatcher.BeginInvoke(async () =>
+            {
+                ShowSettings();
+                if (_settings != null) await _settings.RenderPagesAsync(settingsShots);
+            }, DispatcherPriority.ApplicationIdle);
+        }
+
         var snapshotDir = Environment.GetEnvironmentVariable("LIQUIDBAR_ISLAND_SNAPSHOTS");
         if (!string.IsNullOrEmpty(snapshotDir))
         {
