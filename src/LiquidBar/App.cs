@@ -221,6 +221,17 @@ public static class App
             }, DispatcherPriority.ApplicationIdle);
         }
 
+        var pullFilm = Environment.GetEnvironmentVariable("LIQUIDBAR_PULL_FILM");
+        if (!string.IsNullOrEmpty(pullFilm))
+        {
+            _app.Dispatcher.BeginInvoke(async () =>
+            {
+                _island ??= NewIsland();
+                _previewUntil = DateTime.UtcNow.AddMinutes(1);
+                await _island.DebugPullFilmAsync(pullFilm, MusicIsland.DemoArt());
+            }, DispatcherPriority.ApplicationIdle);
+        }
+
         var snapshotDir = Environment.GetEnvironmentVariable("LIQUIDBAR_ISLAND_SNAPSHOTS");
         if (!string.IsNullOrEmpty(snapshotDir))
         {

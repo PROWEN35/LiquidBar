@@ -20,7 +20,7 @@ namespace LiquidBar;
 /// <summary>
 /// A liquid-glass "music island" that oozes out of the taskbar while something plays.
 /// It rests as a glowing nub on the taskbar edge, swells into a pill, and morphs into a
-/// full player (with volume) on hover. Drag it away and a gooey neck stretches until it
+/// full player (with volume) on hover. Drag it away and a sticky thread (StickyStrand) strings out until it
 /// snaps, leaving a floating mini player; drop it near the taskbar and it merges back.
 ///
 /// Look: real blur of whatever is behind (DWM blur clipped to the island shape every
@@ -47,7 +47,7 @@ internal sealed class MusicIsland : Window
         }
     }
 
-    private const double CanvasW = 520, CanvasH = 360;
+    private const double CanvasW = 720, CanvasH = 560;   // room for the card to travel while the goo strings out
     private const double DetachDistance = 120;
     private const double RestNeck = 0.5; // subtle drip at rest; full neck only while pulling
     private static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -122,6 +122,10 @@ internal sealed class MusicIsland : Window
     private State _state = State.Hidden;
     private bool _detached;
     private bool _dragging, _pressed, _syncingVolume;
+    private readonly StickyStrand _strand = new();
+    private bool _rebasePending, _landArmed;
+    private double _frameDt;
+    private Point? _debugCursor;
     private Point _pressCursor, _pressWindow, _pressOffset, _baseScreen;
     private double _winX, _winY, _scale = 1;
     private IntPtr _hwnd;
@@ -654,11 +658,13 @@ internal sealed class MusicIsland : Window
     }
 
     /// <summary>Clip the window (and so the DWM blur) to the island + neck, in physical px.</summary>
-    private void UpdateRegion(Rect card, double radius, IReadOnlyList<Point>? neck)
+    private void UpdateRegion(Rect card, double radius, IReadOnlyList<Point[]>? neck)
     {
         if (_hwnd == IntPtr.Zero) return;
         double s = _scale;
-        string key = $"{card.X:0.0},{card.Y:0.0},{card.Width:0.0},{card.Height:0.0},{radius:0.0},{neck?.Count ?? 0},{(neck != null && neck.Count > 0 ? neck[neck.Count / 2].ToString() : "")}";
+        var hash = new HashCode();
+        if (neck != null) foreach (var poly in neck) foreach (var p in poly) { hash.Add((int)Math.Round(p.X * 2)); hash.Add((int)Math.Round(p.Y * 2)); }
+        string key = $"{card.X:0.0},{card.Y:0.0},{card.Width:0.0},{card.Height:0.0},{radius:0.0},{hash.ToHashCode()}";
         if (key == _regionKey) return;
         _regionKey = key;
 
@@ -666,13 +672,15 @@ internal sealed class MusicIsland : Window
         IntPtr region = Native.CreateRoundRectRgn(
             (int)Math.Round(card.Left * s), (int)Math.Round(card.Top * s),
             (int)Math.Round(card.Right * s) + 1, (int)Math.Round(card.Bottom * s) + 1, d, d);
-        if (neck != null && neck.Count > 2)
-        {
-            var pts = neck.Select(p => new Native.POINT((int)Math.Round(p.X * s), (int)Math.Round(p.Y * s))).ToArray();
-            var poly = Native.CreatePolygonRgn(pts, pts.Length, 2 /* WINDING */);
-            Native.CombineRgn(region, region, poly, Native.RGN_OR);
-            Native.DeleteObject(poly);
-        }
+        if (neck != null)
+            foreach (var outline in neck)
+            {
+                if (outline.Length < 3) continue;
+                var pts = outline.Select(p => new Native.POINT((int)Math.Round(p.X * s), (int)Math.Round(p.Y * s))).ToArray();
+                var poly = Native.CreatePolygonRgn(pts, pts.Length, 2 /* WINDING */);
+                Native.CombineRgn(region, region, poly, Native.RGN_OR);
+                Native.DeleteObject(poly);
+            }
         if (Native.SetWindowRgn(_hwnd, region, true) == 0) Native.DeleteObject(region);
     }
 
@@ -1122,7 +1130,12 @@ internal sealed class MusicIsland : Window
             _spec.Center = _spec.GradientOrigin = new Point(pos.X / _card.ActualWidth, pos.Y / _card.ActualHeight - 0.4);
 
         if (!_pressed) return;
-        var cursor = CursorPhysical();
+        DragTo(CursorPhysical());
+    }
+
+    /// <summary>Drag with the cursor at this physical-pixel position (also driven by the debug film strip).</summary>
+    private void DragTo(Point cursor)
+    {
         double dx = (cursor.X - _pressCursor.X) / _scale, dy = (cursor.Y - _pressCursor.Y) / _scale;
         if (!_dragging)
         {
@@ -1133,24 +1146,40 @@ internal sealed class MusicIsland : Window
             if (_state != State.Expanded && _state != State.Compact) SetState(State.Compact);
         }
 
-        if (_detached)
+        double rx = _pressOffset.X + dx, ry = _pressOffset.Y + dy;
+        if (_detached && !_rebasePending)
         {
             MoveWindow(_pressWindow.X + (cursor.X - _pressCursor.X), _pressWindow.Y + (cursor.Y - _pressCursor.Y));
             Kick();
             return;
         }
+        if (_detached)
+        {
+            // Just snapped: the card is free and flies after the cursor while the goo recoils.
+            SetCardTarget(rx, ry);
+            Kick();
+            return;
+        }
 
-        // Docked: rubber-band away from the taskbar while the goo neck stretches.
-        double rx = _pressOffset.X + dx, ry = _pressOffset.Y + dy;
-        double d = Math.Sqrt(rx * rx + ry * ry);
-        double resist = 1 / (1 + d / 260);
-        _tx.Snap(rx * resist);
-        _ty.Snap(Math.Min(ry * resist, 6));
-        _sx.Target = 1 - Math.Min(0.1, d / 1200);
-        _sy.Target = 1 + Math.Min(0.12, d / 950);
+        // Docked: tack first (it holds for a few pixels), then it yields and follows through a
+        // spring, so the card lags like it is dragging something heavy and sticky behind it.
+        double len = Math.Sqrt(rx * rx + ry * ry);
+        double eff = len < 16 ? len * 0.35 : 5.6 + (len - 16) * 0.92;
+        eff = Math.Max(0, eff - _strand.Tension * 46);   // the thread pulls back until it snaps
+        double ux = len > 0 ? rx / len : 0, uy = len > 0 ? ry / len : 0;
+        SetCardTarget(ux * eff, Math.Min(uy * eff, 6));
+        double st = Math.Clamp(-_ty.X / 900, 0, 0.12);
+        _sx.Target = 1 - st * 0.8;
+        _sy.Target = 1 + st;
         Kick();
+    }
 
-        if (d * resist > DetachDistance * 0.62 || d > DetachDistance * 1.6) Detach(cursor);
+    private void SetCardTarget(double x, double y)
+    {
+        double w = Math.Max(_w.X, 40), h = Math.Max(_h.X, 20);
+        double maxX = Math.Max(0, (CanvasW - w) / 2 - 6);
+        _tx.Target = Math.Clamp(x, -maxX, maxX);
+        _ty.Target = Math.Clamp(y, -(CanvasH - h - 24), 8);
     }
 
     private void OnRelease(object sender, MouseButtonEventArgs e)
@@ -1181,44 +1210,64 @@ internal sealed class MusicIsland : Window
             _tx.Target = 0;
             _ty.Target = 0;
             _neck.Target = RestNeck;
+            _landArmed = true;   // let go before it snapped: it springs home and squashes on landing
             if (!_card.IsMouseOver) ScheduleCollapse(900);
         }
         Kick();
     }
 
-    private void Detach(Point cursor)
+    /// <summary>The thread pinched off: the card is free. The window stays put until the recoil has played out.</summary>
+    private void Snapped()
     {
         _detached = true;
+        _rebasePending = true;
+        _baseScreen = new Point(_winX + CanvasW / 2 * _scale, _winY + CanvasH * _scale);
         _collapseTimer.Stop();
-        MoveWindow(_winX + _tx.X * _scale, _winY + _ty.X * _scale);
-        _regionKey = "";
-        _tx.Snap(0);
-        _ty.Snap(0);
-        _pressWindow = new Point(_winX, _winY);
-        _pressCursor = cursor;
-        _neck.Target = 0;
-        _neck.V = -8;
+        if (_pressed)
+        {
+            // No more thread holding it back: it flies to the cursor and overshoots.
+            var c = CursorPhysical();
+            if (_debugCursor is Point dc) c = dc;
+            SetCardTarget(_pressOffset.X + (c.X - _pressCursor.X) / _scale, _pressOffset.Y + (c.Y - _pressCursor.Y) / _scale);
+        }
         _sx.Target = 1;
         _sy.Target = 1;
-        _sx.V = 3.5;
-        _sy.V = -3.5;
+        _sx.V = 3.2;
+        _sy.V = -3.6;
         SetState(State.Expanded);
         Kick();
+    }
+
+    /// <summary>After the recoil: move the window onto the card so it can be dragged anywhere.</summary>
+    private void Rebase()
+    {
+        _rebasePending = false;
+        double ox = _tx.X, oy = _ty.X;
+        MoveWindow(_winX + ox * _scale, _winY + oy * _scale);
+        _tx.X = 0; _tx.Target -= ox;
+        _ty.X = 0; _ty.Target -= oy;
+        _regionKey = "";
+        _neck.Snap(0);
+        _pressWindow = new Point(_winX, _winY);
+        _pressCursor = _debugCursor ?? CursorPhysical();
+        _pressOffset = new Point(_tx.Target, _ty.Target);
     }
 
     private bool NearDock()
     {
         if (!DockPosition(out var x, out var y, out _)) return false;
-        double ddx = (_winX - x) / _scale, ddy = (_winY - y) / _scale;
-        return Math.Abs(ddx) < 140 && ddy > -110;
+        double ddx = (_winX - x) / _scale + _tx.X, ddy = (_winY - y) / _scale + _ty.X;
+        return Math.Abs(ddx) < 140 && ddy > -70;
     }
 
     private void Redock()
     {
         if (!DockPosition(out var x, out var y, out var scale)) return;
         _detached = false;
-        _tx.Snap((_winX - x) / scale);
-        _ty.Snap((_winY - y) / scale);
+        _rebasePending = false;
+        _strand.Reset();
+        _tx.Snap((_winX - x) / scale + _tx.X);
+        _ty.Snap((_winY - y) / scale + _ty.X);
         _tx.Target = 0;
         _ty.Target = 0;
         _scale = scale;
@@ -1248,6 +1297,7 @@ internal sealed class MusicIsland : Window
         if (t == _lastRender) return;
         double dt = _lastRender == TimeSpan.Zero ? 1 / 60.0 : Math.Clamp((t - _lastRender).TotalSeconds, 0, 1 / 30.0);
         _lastRender = t;
+        _frameDt = dt;
 
         bool moving = false;
         _lift.Target = _detached || _dragging ? 1 : 0;
@@ -1255,6 +1305,16 @@ internal sealed class MusicIsland : Window
             moving |= s.Step(dt);
 
         Layout();
+
+        // Let go before it snapped: squash as the card lands back on the bar.
+        if (_landArmed && !_detached && _ty.X > -3 && _ty.V > 40)
+        {
+            _sy.V -= Math.Min(5, _ty.V / 70);
+            _sx.V += Math.Min(4, _ty.V / 90);
+            _landArmed = false;
+        }
+        if (_rebasePending && !_strand.Busy) Rebase();
+        moving |= _strand.Busy || _rebasePending || (_strand.Tension > 0.01 && !_detached);
 
         if (!moving && !_dragging)
         {
@@ -1328,54 +1388,32 @@ internal sealed class MusicIsland : Window
         }
     }
 
-    /// <summary>Gooey bridge between taskbar and card. Returns its outline (canvas DIPs) for the blur region.</summary>
-    private List<Point>? UpdateNeck(double left, double top, double w, double h)
+    /// <summary>Sticky thread between taskbar and card. Returns its outlines (canvas DIPs) for the blur region.</summary>
+    private List<Point[]>? UpdateNeck(double left, double top, double w, double h)
     {
+        double dt = _frameDt;
+        _frameDt = 0;
         double k = Math.Clamp(_neck.X, 0, 1.2);
-        if (k < 0.02 || h < 16)
+        bool showStrand = _strand.Broken ? _strand.Busy : k >= 0.02 && h >= 16 && !_detached;
+        if (!showStrand)
         {
             _neckPath.Data = null;
             return null;
         }
 
-        double bx = (_baseScreen.X - _winX) / _scale, by = (_baseScreen.Y - _winY) / _scale;
-        double cx = left + w / 2, cy = top + h * _sy.X + (1 - _sy.X) * 0 - Math.Min(_r.X, 10) * 0.3;
-        if (!_detached) cy = top + h - Math.Min(_r.X, 10) * 0.3;
+        // Docked (and until the recoil is over) the window hasn't moved, so the taskbar is the canvas bottom.
+        var b = _detached && !_rebasePending
+            ? new Point((_baseScreen.X - _winX) / _scale, (_baseScreen.Y - _winY) / _scale + 2)
+            : new Point(CanvasW / 2, CanvasH + 2);
+        var t = new Point(left + w / 2, top + h * _sy.X - Math.Min(_r.X, 10) * 0.3);
+        if (!_detached) t.Y = top + h - Math.Min(_r.X, 10) * 0.3;
 
-        // Docked: the tip always stays on the card; k only sets thickness.
-        // Detached: the snapped neck retracts, its tip sliding back down into the taskbar.
-        if (_detached)
-        {
-            cx = bx + (cx - bx) * Math.Min(1, k);
-            cy = by + (cy - by) * Math.Min(1, k);
-        }
-
-        double dist = Math.Sqrt((cx - bx) * (cx - bx) + (cy - by) * (cy - by));
-        double baseHalf = 30 * k, tipHalf = Math.Min(w * 0.14, 36) * k;
-        double pinch = Math.Max(1.2, (9 - dist * 0.07) * k);
-        double mx = (bx + cx) / 2, my = (by + cy) / 2;
-
-        var a0 = new Point(bx - baseHalf, by + 2);
-        var a1 = new Point(mx - pinch, my);
-        var a2 = new Point(cx - tipHalf, cy);
-        var b0 = new Point(cx + tipHalf, cy);
-        var b1 = new Point(mx + pinch, my);
-        var b2 = new Point(bx + baseHalf, by + 2);
-
-        var fig = new PathFigure { StartPoint = a0, IsClosed = true };
-        fig.Segments.Add(new QuadraticBezierSegment(a1, a2, true));
-        fig.Segments.Add(new LineSegment(b0, true));
-        fig.Segments.Add(new QuadraticBezierSegment(b1, b2, true));
-        var geo = new PathGeometry();
-        geo.Figures.Add(fig);
+        if (_strand.Step(dt, b, t, _dragging && !_detached)) Snapped();
+        double tipHalf = Math.Min(w * 0.14, 36);
+        var (geo, outlines) = _strand.Build(b, t, tipHalf, _strand.Broken ? 1 : k);
         _neckPath.Data = geo;
-        _neckPath.Opacity = Math.Clamp(_alpha.X * k, 0, 1);
-
-        // Sampled outline for the window region.
-        var pts = new List<Point>(26);
-        for (int i = 0; i <= 12; i++) pts.Add(Quad(a0, a1, a2, i / 12.0));
-        for (int i = 0; i <= 12; i++) pts.Add(Quad(b0, b1, b2, i / 12.0));
-        return pts;
+        _neckPath.Opacity = Math.Clamp(_alpha.X * (_strand.Broken ? 1 : Math.Min(1, k * 1.6)), 0, 1);
+        return outlines;
     }
 
     private static Point Quad(Point p0, Point p1, Point p2, double t)
@@ -1427,6 +1465,85 @@ internal sealed class MusicIsland : Window
         _neck.Snap(1); _tx.Snap(30); _ty.Snap(-70); _sx.Target = 0.95; _sy.Target = 1.07; Kick();
         await Shot("4-pulling");
         _tx.Target = 0; _ty.Target = 0; _sx.Target = 1; _sy.Target = 1; Kick();
+    }
+
+    /// <summary>Debug only: script cursor paths through the real drag code and save film strips.</summary>
+    public async System.Threading.Tasks.Task DebugPullFilmAsync(string folder, byte[]? art)
+    {
+        Directory.CreateDirectory(folder);
+        Update(new MediaInfo(true, "Midnight City", "M83", "Hurry Up, We're Dreaming", true, true, true, 74, 243, art, null, "snap"));
+        SetState(State.Expanded);
+        await System.Threading.Tasks.Task.Delay(1500);
+
+        async System.Threading.Tasks.Task Run(string name, Func<double, Vector?> path, double seconds)
+        {
+            _collapseTimer.Stop();
+            SetState(State.Expanded);
+            await System.Threading.Tasks.Task.Delay(900);
+            double startX = _winX, startY = _winY;
+            _pressed = true; _dragging = false;
+            _debugCursor = new Point(0, 0);
+            _pressCursor = new Point(0, 0);
+            _pressWindow = new Point(_winX, _winY);
+            _pressOffset = new Point(_tx.X, _ty.X);
+            var frames = new List<BitmapSource>();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bool released = false;
+            int n = 0;
+            while (sw.Elapsed.TotalSeconds < seconds)
+            {
+                var v = path(sw.Elapsed.TotalSeconds);
+                if (v is Vector off)
+                {
+                    var c = new Point(off.X * _scale, off.Y * _scale);
+                    _debugCursor = c;
+                    DragTo(c);
+                }
+                else if (!released) { released = true; EndDrag(); }
+                Kick();
+                await System.Threading.Tasks.Task.Delay(1);
+                if (n++ % 3 == 0) frames.Add(Frame((_winX - startX) / _scale, (_winY - startY) / _scale));
+            }
+            if (!released) EndDrag();
+            _debugCursor = null;
+
+            const int cols = 8;
+            double tw = CanvasW * 0.4, th = (CanvasH + 60) * 0.4;
+            int rows = (frames.Count + cols - 1) / cols;
+            var sheet = new DrawingVisual();
+            using (var dc = sheet.RenderOpen())
+                for (int i = 0; i < frames.Count; i++)
+                    dc.DrawImage(frames[i], new Rect(i % cols * tw, i / cols * th, tw, th));
+            var bmp = new RenderTargetBitmap((int)(cols * tw), (int)(rows * th), 96, 96, PixelFormats.Pbgra32);
+            bmp.Render(sheet);
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(bmp));
+            using (var fs = File.Create(System.IO.Path.Combine(folder, name + ".png"))) enc.Save(fs);
+
+            if (_detached) Redock();
+            await System.Threading.Tasks.Task.Delay(1200);
+        }
+
+        BitmapSource Frame(double ox, double oy)
+        {
+            var v = new DrawingVisual();
+            using (var dc = v.RenderOpen())
+            {
+                dc.PushTransform(new ScaleTransform(0.4, 0.4));
+                dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x1E, 0x2A, 0x5A), Color.FromRgb(0xC8, 0x5A, 0x7A), 25), null, new Rect(0, 0, CanvasW, CanvasH + 60));
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(0xC0, 0x10, 0x12, 0x18)), null, new Rect(0, CanvasH, CanvasW, 60)); // the taskbar
+                dc.DrawRectangle(new VisualBrush(_root) { Stretch = Stretch.Fill, Viewbox = new Rect(0, 0, CanvasW, CanvasH), ViewboxUnits = BrushMappingMode.Absolute }, null, new Rect(ox, oy, CanvasW, CanvasH));
+                dc.DrawRectangle(null, new Pen(Brushes.Black, 3), new Rect(0, 0, CanvasW, CanvasH + 60));
+            }
+            var tile = new RenderTargetBitmap((int)(CanvasW * 0.4), (int)((CanvasH + 60) * 0.4), 96, 96, PixelFormats.Pbgra32);
+            tile.Render(v);
+            tile.Freeze();
+            return tile;
+        }
+
+        await Run("1-slow-pull", t => t < 3.4 ? new Vector(60 * t / 3.4, -380 * t / 3.4) : null, 4.0);
+        await Run("2-fast-yank", t => t < 0.12 ? new Vector(0, -260 * t / 0.12) : t < 1.0 ? new Vector(0, -260) : null, 1.5);
+        await Run("3-let-go", t => t < 0.7 ? new Vector(14 * t, -110 * t / 0.7) : null, 1.8);
     }
 
     /// <summary>Generated album cover for previews and debug renders.</summary>
