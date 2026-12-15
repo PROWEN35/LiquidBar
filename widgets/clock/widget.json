@@ -1,0 +1,11 @@
+{
+  "id": "clock",
+  "name": "Clock",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Big glass clock with date. Click the time to switch 12/24 hour.",
+  "entry": "index.html",
+  "width": 300,
+  "height": 150,
+  "permissions": []
+}

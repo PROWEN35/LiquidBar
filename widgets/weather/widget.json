@@ -1,0 +1,11 @@
+{
+  "id": "weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Current weather and 4-day forecast from Open-Meteo. No account or API key.",
+  "entry": "index.html",
+  "width": 320,
+  "height": 210,
+  "permissions": []
+}

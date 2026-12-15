@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  #title { font-size: 17px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; text-align: center; font-size: 13px; }
+  .dow { color: var(--faint); font-size: 11px; padding-bottom: 4px; }
+  .d { padding: 5px 0; border-radius: 8px; }
+  .d.other { color: rgba(255,255,255,.3); }
+  .d.today { background: rgba(255,255,255,.9); color: #1a1d26; font-weight: 600; text-shadow: none; }
+</style>
+</head>
+<body>
+  <div class="glass">
+    <div class="head">
+      <button class="ghost" id="prev">‹</button>
+      <span id="title"></span>
+      <button class="ghost" id="next">›</button>
+    </div>
+    <div class="grid" id="grid"></div>
+  </div>
+<script>
+  let view = new Date(); view.setDate(1);
+  function render() {
+    const today = new Date();
+    const y = view.getFullYear(), m = view.getMonth();
+    document.getElementById('title').textContent = view.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const firstDow = (new Date(y, m, 1).getDay() + 6) % 7; // Monday first
+    const start = new Date(y, m, 1 - firstDow);
+    const names = [...Array(7)].map((_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
+    let html = names.map(n => `<div class="dow">${n}</div>`).join('');
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(start); d.setDate(start.getDate() + i);
+      const cls = ['d'];
+      if (d.getMonth() !== m) cls.push('other');
+      if (d.toDateString() === today.toDateString()) cls.push('today');
+      html += `<div class="${cls.join(' ')}">${d.getDate()}</div>`;
+    }
+    document.getElementById('grid').innerHTML = html;
+  }
+  document.getElementById('prev').onclick = () => { view.setMonth(view.getMonth() - 1); render(); };
+  document.getElementById('next').onclick = () => { view.setMonth(view.getMonth() + 1); render(); };
+  render();
+  setInterval(render, 60 * 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,140 @@
+using System;
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace LiquidBar;
+
+public static class App
+{
+    private const string MutexName = "LiquidBar_SingleInstance";
+    private const string ShowEventName = "LiquidBar_ShowSettings";
+
+    public const string RepoUrl = "https://github.com/OWNER/LiquidBar";
+
+    internal static TaskbarEngine Engine { get; private set; } = null!;
+    internal static WidgetManager Widgets { get; private set; } = null!;
+    private static TrayIcon? _tray;
+    private static SettingsWindow? _settings;
+    private static Application _app = null!;
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (Array.Exists(args, a => a.Equals("--restore", StringComparison.OrdinalIgnoreCase)))
+        {
+            // Used by the uninstaller: put the taskbar back to stock and quit.
+            TaskbarEngine.RestoreStatic();
+            return 0;
+        }
+
+        using var mutex = new Mutex(true, MutexName, out bool isFirst);
+        if (!isFirst)
+        {
+            try { EventWaitHandle.OpenExisting(ShowEventName).Set(); } catch { }
+            return 0;
+        }
+
+        _app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        _app.DispatcherUnhandledException += (_, e) =>
+        {
+            Log(e.Exception);
+            e.Handled = true; // keep running; one bad widget message must not kill the shell
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            Log(e.ExceptionObject as Exception);
+            try { Engine?.Restore(); } catch { }
+        };
+        SystemEvents.SessionEnding += (_, _) => { try { Engine?.Restore(); } catch { } };
+
+        SettingsStore.Load();
+        var s = SettingsStore.Current;
+
+        Engine = new TaskbarEngine();
+        Widgets = new WidgetManager();
+        Widgets.SyncBundled(!s.FirstRunDone);
+
+        if (TapHelper.IsWindows11 && !s.Win11HelperAsked)
+        {
+            s.Win11HelperAsked = true;
+            var answer = MessageBox.Show(
+                "Windows 11 paints a solid layer over the taskbar, which hides glass and transparent effects.\n\n" +
+                "LiquidBar can load a small helper (LiquidBarTAP.dll) into Explorer to fade that layer out. " +
+                "It uses the Windows XAML diagnostics API and only touches the taskbar background. " +
+                "Some antivirus tools may flag this.\n\nTurn on the Windows 11 taskbar helper?\n(You can change this later in Settings.)",
+                "LiquidBar", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            s.Win11Helper = answer == MessageBoxResult.Yes;
+        }
+
+        bool firstRun = !s.FirstRunDone;
+        if (firstRun)
+        {
+            s.FirstRunDone = true;
+            foreach (var id in new[] { "clock", "system-monitor" }) s.WidgetStateFor(id).Enabled = true;
+        }
+        SettingsStore.Save();
+
+        Engine.Start();
+        Widgets.RestoreEnabled();
+        _tray = new TrayIcon();
+
+        var statsTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        statsTimer.Tick += (_, _) => Widgets.Broadcast("system", SystemStats.SnapshotJson());
+        statsTimer.Start();
+
+        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        ThreadPool.RegisterWaitForSingleObject(showEvent,
+            (_, _) => _app.Dispatcher.BeginInvoke(() => ShowSettings()), null, -1, false);
+
+        if (firstRun) _app.Dispatcher.BeginInvoke(() => ShowSettings(), DispatcherPriority.ApplicationIdle);
+
+        _app.Run();
+
+        statsTimer.Stop();
+        Widgets.CloseAll();
+        Engine.Dispose();
+        _tray.Dispose();
+        SettingsStore.Save();
+        return 0;
+    }
+
+    public static void ShowSettings(string? page = null)
+    {
+        if (_settings == null || !_settings.IsLoaded)
+        {
+            _settings = new SettingsWindow();
+            _settings.Closed += (_, _) => _settings = null;
+            _settings.Show();
+        }
+        if (page != null) _settings.ShowPage(page);
+        if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
+        _settings.Activate();
+    }
+
+    public static void SettingsChanged()
+    {
+        SettingsStore.Save();
+        Engine.Apply();
+        _tray?.Refresh();
+    }
+
+    public static void Exit()
+    {
+        Engine.Restore();
+        _app.Shutdown();
+    }
+
+    private static void Log(Exception? ex)
+    {
+        if (ex == null) return;
+        try
+        {
+            System.IO.Directory.CreateDirectory(SettingsStore.LocalDir);
+            System.IO.File.AppendAllText(System.IO.Path.Combine(SettingsStore.LocalDir, "error.log"),
+                $"[{DateTime.Now:O}] {ex}\n\n");
+        }
+        catch { }
+    }
+}

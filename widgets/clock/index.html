@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: flex; flex-direction: column; justify-content: center; }
+  #time { font-size: 54px; font-weight: 600; line-height: 1; letter-spacing: -.02em; cursor: pointer; }
+  #sec { font-size: 20px; color: var(--sub); font-weight: 500; margin-left: 4px; }
+  #ampm { font-size: 16px; color: var(--sub); margin-left: 6px; }
+  #date { margin-top: 8px; font-size: 15px; color: var(--sub); }
+</style>
+</head>
+<body>
+  <div class="glass">
+    <div><span id="time" class="tabular" data-no-drag title="Click to switch 12/24 hour"></span><span id="sec" class="tabular"></span><span id="ampm"></span></div>
+    <div id="date"></div>
+  </div>
+<script>
+  let h24 = localStorage.getItem('h24') !== '0';
+  const pad = n => String(n).padStart(2, '0');
+  function tick() {
+    const d = new Date();
+    let h = d.getHours();
+    let suffix = '';
+    if (!h24) { suffix = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; }
+    document.getElementById('time').textContent = (h24 ? pad(h) : h) + ':' + pad(d.getMinutes());
+    document.getElementById('sec').textContent = pad(d.getSeconds());
+    document.getElementById('ampm').textContent = suffix;
+    document.getElementById('date').textContent =
+      d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  }
+  document.getElementById('time').addEventListener('click', () => {
+    h24 = !h24; localStorage.setItem('h24', h24 ? '1' : '0'); tick();
+  });
+  tick();
+  setInterval(tick, 1000);
+</script>
+</body>
+</html>

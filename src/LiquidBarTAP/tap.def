@@ -1,0 +1,5 @@
+LIBRARY LiquidBarTAP
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
+    LiquidBarInject

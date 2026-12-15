@@ -1,0 +1,96 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace LiquidBar;
+
+public enum TaskbarMode
+{
+    Normal,
+    Clear,
+    Blur,
+    Acrylic,
+    LiquidGlass,
+}
+
+public sealed class WidgetState
+{
+    public bool Enabled { get; set; }
+    public double? X { get; set; }
+    public double? Y { get; set; }
+    public bool OnTop { get; set; }
+    public bool Locked { get; set; }
+}
+
+public sealed class AppSettings
+{
+    public TaskbarMode Mode { get; set; } = TaskbarMode.LiquidGlass;
+    public string TintColor { get; set; } = "#FFFFFF";
+    public int TintOpacity { get; set; } = 10; // percent
+    public bool Sheen { get; set; } = true;
+    public bool CursorGlow { get; set; } = true;
+    public bool SolidWhenMaximized { get; set; }
+    public bool Win11Helper { get; set; }
+    public bool Win11HelperAsked { get; set; }
+    public bool FirstRunDone { get; set; }
+    public Dictionary<string, WidgetState> Widgets { get; set; } = new();
+
+    public WidgetState WidgetStateFor(string id)
+    {
+        if (!Widgets.TryGetValue(id, out var state))
+        {
+            state = new WidgetState();
+            Widgets[id] = state;
+        }
+        return state;
+    }
+}
+
+public static class SettingsStore
+{
+    public static string RoamingDir { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiquidBar");
+
+    public static string LocalDir { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LiquidBar");
+
+    private static string FilePath => Path.Combine(RoamingDir, "settings.json");
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static AppSettings Current { get; private set; } = new();
+
+    public static void Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+                Current = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options) ?? new AppSettings();
+        }
+        catch
+        {
+            Current = new AppSettings();
+        }
+    }
+
+    public static void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(RoamingDir);
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(Current, Options));
+            File.Move(tmp, FilePath, true);
+        }
+        catch
+        {
+            // Settings are best effort; never crash the shell over them.
+        }
+    }
+}

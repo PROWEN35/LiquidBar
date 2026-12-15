@@ -1,0 +1,11 @@
+{
+  "id": "calendar",
+  "name": "Calendar",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Month view with today highlighted.",
+  "entry": "index.html",
+  "width": 300,
+  "height": 280,
+  "permissions": []
+}

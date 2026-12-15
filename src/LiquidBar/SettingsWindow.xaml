@@ -1,0 +1,410 @@
+<Window x:Class="LiquidBar.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="LiquidBar" Width="900" Height="640" MinWidth="760" MinHeight="520"
+        WindowStartupLocation="CenterScreen" Background="#16171C"
+        Foreground="#F2F3F5" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+
+  <Window.Resources>
+    <SolidColorBrush x:Key="Sub" Color="#9AA0AA"/>
+    <SolidColorBrush x:Key="CardBg" Color="#202229"/>
+    <SolidColorBrush x:Key="CardLine" Color="#2C2F38"/>
+    <SolidColorBrush x:Key="Accent" Color="#6E9BFF"/>
+
+    <Style x:Key="H1" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="26"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI"/>
+      <Setter Property="Margin" Value="0,0,0,4"/>
+    </Style>
+    <Style x:Key="H2" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,0,0,10"/>
+    </Style>
+    <Style x:Key="SubText" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource Sub}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="{StaticResource CardBg}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource CardLine}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Padding" Value="18"/>
+      <Setter Property="Margin" Value="0,0,0,14"/>
+    </Style>
+
+    <Style x:Key="Nav" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#C9CDD4"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,2"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="b" CornerRadius="8" Padding="12,9" Background="Transparent">
+              <Grid>
+                <Border x:Name="pip" Width="3" Height="16" CornerRadius="2" HorizontalAlignment="Left"
+                        Margin="-8,0,0,0" Background="{StaticResource Accent}" Visibility="Collapsed"/>
+                <ContentPresenter/>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="b" Property="Background" Value="#22252D"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="b" Property="Background" Value="#272B35"/>
+                <Setter TargetName="pip" Property="Visibility" Value="Visible"/>
+                <Setter Property="Foreground" Value="#FFFFFF"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="ModeCard" TargetType="RadioButton">
+      <Setter Property="Width" Value="132"/>
+      <Setter Property="Margin" Value="0,0,10,10"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="#F2F3F5"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="b" CornerRadius="12" BorderThickness="2" BorderBrush="Transparent"
+                    Background="#191B21" Padding="8">
+              <StackPanel>
+                <Border CornerRadius="8" Height="64" ClipToBounds="True">
+                  <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                      <GradientStop Color="#FF7A59" Offset="0"/>
+                      <GradientStop Color="#B24BF3" Offset="0.5"/>
+                      <GradientStop Color="#2E7CF6" Offset="1"/>
+                    </LinearGradientBrush>
+                  </Border.Background>
+                  <Border VerticalAlignment="Bottom" Height="18" Background="{TemplateBinding Background}"
+                          BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="0,1,0,0"/>
+                </Border>
+                <ContentPresenter Margin="2,8,0,0"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="b" Property="BorderBrush" Value="#3A3F4B"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="Switch" TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="#F2F3F5"/>
+      <Setter Property="Margin" Value="0,6"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Background="Transparent">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <ContentPresenter VerticalAlignment="Center" Margin="0,0,16,0"/>
+              <Border x:Name="track" Grid.Column="1" Width="40" Height="20" CornerRadius="10"
+                      Background="#2E313A" BorderBrush="#4A4F5C" BorderThickness="1">
+                <Ellipse x:Name="knob" Width="12" Height="12" Fill="#C9CDD4"
+                         HorizontalAlignment="Left" Margin="4,0,0,0"/>
+              </Border>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="track" Property="Background" Value="{StaticResource Accent}"/>
+                <Setter TargetName="track" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
+                <Setter TargetName="knob" Property="Margin" Value="0,0,4,0"/>
+                <Setter TargetName="knob" Property="Fill" Value="#FFFFFF"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="#F2F3F5"/>
+      <Setter Property="Background" Value="#2A2D36"/>
+      <Setter Property="Padding" Value="14,7"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" CornerRadius="8" Background="{TemplateBinding Background}"
+                    Padding="{TemplateBinding Padding}" BorderBrush="#3A3E49" BorderThickness="1">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="b" Property="Opacity" Value="0.85"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="b" Property="RenderTransformOrigin" Value="0.5,0.5"/>
+                <Setter TargetName="b" Property="RenderTransform">
+                  <Setter.Value><ScaleTransform ScaleX="0.97" ScaleY="0.97"/></Setter.Value>
+                </Setter>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{StaticResource Accent}"/>
+      <Setter Property="Foreground" Value="#0E1424"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+
+    <Style x:Key="Swatch" TargetType="Button">
+      <Setter Property="Width" Value="28"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" CornerRadius="14" Background="{TemplateBinding Background}"
+                    BorderBrush="#555B68" BorderThickness="1"/>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="b" Property="BorderBrush" Value="#FFFFFF"/>
+                <Setter TargetName="b" Property="BorderThickness" Value="2"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType="TextBox">
+      <Setter Property="Background" Value="#16171C"/>
+      <Setter Property="Foreground" Value="#F2F3F5"/>
+      <Setter Property="BorderBrush" Value="#3A3E49"/>
+      <Setter Property="CaretBrush" Value="#F2F3F5"/>
+      <Setter Property="Padding" Value="6,4"/>
+    </Style>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="210"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+
+    <!-- Navigation -->
+    <Border Background="#121317" BorderBrush="#23252C" BorderThickness="0,0,1,0">
+      <DockPanel Margin="14,20,14,16">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,22">
+          <Border Width="28" Height="28" CornerRadius="8">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#9CC3FF" Offset="0"/>
+                <GradientStop Color="#6E9BFF" Offset="0.5"/>
+                <GradientStop Color="#B07BFF" Offset="1"/>
+              </LinearGradientBrush>
+            </Border.Background>
+            <Border Height="9" VerticalAlignment="Bottom" CornerRadius="0,0,8,8" Background="#80FFFFFF"/>
+          </Border>
+          <TextBlock Text="LiquidBar" FontSize="17" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+        <TextBlock x:Name="VersionText" DockPanel.Dock="Bottom" Style="{StaticResource SubText}" Margin="8,0,0,0"/>
+        <StackPanel>
+          <RadioButton x:Name="NavTaskbar" Style="{StaticResource Nav}" Content="Taskbar" GroupName="nav" IsChecked="True" Checked="Nav_Checked"/>
+          <RadioButton x:Name="NavWidgets" Style="{StaticResource Nav}" Content="Widgets" GroupName="nav" Checked="Nav_Checked"/>
+          <RadioButton x:Name="NavGeneral" Style="{StaticResource Nav}" Content="General" GroupName="nav" Checked="Nav_Checked"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+      <Grid Margin="32,26,32,26">
+
+        <!-- Taskbar page -->
+        <StackPanel x:Name="PageTaskbar">
+          <TextBlock Style="{StaticResource H1}" Text="Taskbar"/>
+          <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,20"
+                     Text="Pick a look. Changes apply right away."/>
+
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource H2}" Text="Style"/>
+              <WrapPanel x:Name="ModePanel">
+                <RadioButton Style="{StaticResource ModeCard}" GroupName="mode" Tag="LiquidGlass" Checked="Mode_Checked" Background="#55FFFFFF" BorderBrush="#CCFFFFFF">
+                  <StackPanel><TextBlock Text="Liquid Glass" FontWeight="SemiBold"/><TextBlock Text="Frosted, with highlights" Style="{StaticResource SubText}" FontSize="11"/></StackPanel>
+                </RadioButton>
+                <RadioButton Style="{StaticResource ModeCard}" GroupName="mode" Tag="Acrylic" Checked="Mode_Checked" Background="#70303440" BorderBrush="#30FFFFFF">
+                  <StackPanel><TextBlock Text="Acrylic" FontWeight="SemiBold"/><TextBlock Text="Tinted frosted glass" Style="{StaticResource SubText}" FontSize="11"/></StackPanel>
+                </RadioButton>
+                <RadioButton Style="{StaticResource ModeCard}" GroupName="mode" Tag="Blur" Checked="Mode_Checked" Background="#30FFFFFF" BorderBrush="#20FFFFFF">
+                  <StackPanel><TextBlock Text="Blur" FontWeight="SemiBold"/><TextBlock Text="Soft blur, no tint" Style="{StaticResource SubText}" FontSize="11"/></StackPanel>
+                </RadioButton>
+                <RadioButton Style="{StaticResource ModeCard}" GroupName="mode" Tag="Clear" Checked="Mode_Checked" Background="#00FFFFFF" BorderBrush="#00FFFFFF">
+                  <StackPanel><TextBlock Text="Transparent" FontWeight="SemiBold"/><TextBlock Text="Fully see-through" Style="{StaticResource SubText}" FontSize="11"/></StackPanel>
+                </RadioButton>
+                <RadioButton Style="{StaticResource ModeCard}" GroupName="mode" Tag="Normal" Checked="Mode_Checked" Background="#FF202020" BorderBrush="#FF2B2B2B">
+                  <StackPanel><TextBlock Text="Normal" FontWeight="SemiBold"/><TextBlock Text="Windows default" Style="{StaticResource SubText}" FontSize="11"/></StackPanel>
+                </RadioButton>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource H2}" Text="Tint"/>
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                <Button Style="{StaticResource Swatch}" Background="#FFFFFF" Tag="#FFFFFF" Click="Swatch_Click" ToolTip="White"/>
+                <Button Style="{StaticResource Swatch}" Background="#000000" Tag="#000000" Click="Swatch_Click" ToolTip="Black"/>
+                <Button Style="{StaticResource Swatch}" Background="#3A7BD5" Tag="#3A7BD5" Click="Swatch_Click" ToolTip="Ocean"/>
+                <Button Style="{StaticResource Swatch}" Background="#8B5CF6" Tag="#8B5CF6" Click="Swatch_Click" ToolTip="Violet"/>
+                <Button Style="{StaticResource Swatch}" Background="#E0457B" Tag="#E0457B" Click="Swatch_Click" ToolTip="Rose"/>
+                <Button Style="{StaticResource Swatch}" Background="#F2A23A" Tag="#F2A23A" Click="Swatch_Click" ToolTip="Amber"/>
+                <Button Style="{StaticResource Swatch}" Background="#2BC0A0" Tag="#2BC0A0" Click="Swatch_Click" ToolTip="Mint"/>
+                <TextBox x:Name="TintHex" Width="86" Margin="8,0,0,0" VerticalContentAlignment="Center"
+                         LostFocus="TintHex_Commit" KeyDown="TintHex_KeyDown"/>
+                <Border x:Name="TintPreview" Width="28" Height="28" CornerRadius="6" Margin="8,0,0,0" BorderBrush="#555B68" BorderThickness="1"/>
+              </StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="50"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Strength" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                <Slider x:Name="TintSlider" Grid.Column="1" Minimum="0" Maximum="100" IsSnapToTickEnabled="True"
+                        TickFrequency="1" VerticalAlignment="Center" ValueChanged="TintSlider_Changed"/>
+                <TextBlock x:Name="TintValue" Grid.Column="2" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Sub}"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource H2}" Text="Effects"/>
+              <CheckBox x:Name="SheenBox" Style="{StaticResource Switch}" Click="Option_Click">
+                <StackPanel><TextBlock Text="Glass highlights"/><TextBlock Style="{StaticResource SubText}" Text="Specular edge and sheen in Liquid Glass mode"/></StackPanel>
+              </CheckBox>
+              <CheckBox x:Name="GlowBox" Style="{StaticResource Switch}" Click="Option_Click">
+                <StackPanel><TextBlock Text="Cursor glow"/><TextBlock Style="{StaticResource SubText}" Text="Light follows your mouse across the glass"/></StackPanel>
+              </CheckBox>
+              <CheckBox x:Name="MaxBox" Style="{StaticResource Switch}" Click="Option_Click">
+                <StackPanel><TextBlock Text="Solid when a window is maximized"/><TextBlock Style="{StaticResource SubText}" Text="Go back to the normal taskbar while an app fills the screen"/></StackPanel>
+              </CheckBox>
+              <CheckBox x:Name="HelperBox" Style="{StaticResource Switch}" Click="Option_Click">
+                <StackPanel>
+                  <TextBlock Text="Windows 11 taskbar helper"/>
+                  <TextBlock Style="{StaticResource SubText}" Text="Needed on Windows 11 to see the effect. Loads LiquidBarTAP.dll into Explorer to fade the solid taskbar layer."/>
+                  <TextBlock x:Name="HelperStatus" Style="{StaticResource SubText}" Margin="0,4,0,0"/>
+                </StackPanel>
+              </CheckBox>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- Widgets page -->
+        <StackPanel x:Name="PageWidgets" Visibility="Collapsed">
+          <TextBlock Style="{StaticResource H1}" Text="Widgets"/>
+          <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,16"
+                     Text="Drag widgets anywhere on your desktop. Right-click a widget for options."/>
+          <WrapPanel Margin="0,0,0,18">
+            <Button Style="{StaticResource AccentButton}" Content="Install from .zip…" Click="InstallZip_Click"/>
+            <Button Content="Open widgets folder" Click="OpenWidgetsFolder_Click"/>
+            <Button Content="Make your own" Click="MakeOwn_Click"/>
+          </WrapPanel>
+
+          <TextBlock Style="{StaticResource H2}" Text="Installed"/>
+          <ItemsControl x:Name="InstalledList">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Style="{StaticResource Card}" Padding="16,14">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                      <TextBlock Text="{Binding Meta}" Style="{StaticResource SubText}" FontSize="12"/>
+                      <TextBlock Text="{Binding Description}" Style="{StaticResource SubText}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                      <CheckBox Style="{StaticResource Switch}" Content="Show" IsChecked="{Binding IsShown, Mode=OneWay}"
+                                Tag="{Binding Id}" Click="WidgetToggle_Click" Margin="0,0,14,0"/>
+                      <Button Content="Remove" Tag="{Binding Id}" Click="WidgetRemove_Click" Margin="0"/>
+                    </StackPanel>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock x:Name="NoWidgets" Style="{StaticResource SubText}" Text="No widgets installed yet." Margin="0,0,0,14"/>
+
+          <TextBlock x:Name="GalleryHeader" Style="{StaticResource H2}" Text="Gallery" Margin="0,10,0,10"/>
+          <ItemsControl x:Name="GalleryList">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <Border Style="{StaticResource Card}" Padding="16,14">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                      <TextBlock Text="{Binding Description}" Style="{StaticResource SubText}" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" Style="{StaticResource AccentButton}" Content="Install" Tag="{Binding Id}"
+                            Click="GalleryInstall_Click" VerticalAlignment="Center" Margin="0"/>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+
+        <!-- General page -->
+        <StackPanel x:Name="PageGeneral" Visibility="Collapsed">
+          <TextBlock Style="{StaticResource H1}" Text="General"/>
+          <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,20" Text="Startup and app options."/>
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <CheckBox x:Name="StartupBox" Style="{StaticResource Switch}" Click="Startup_Click">
+                <StackPanel><TextBlock Text="Start with Windows"/><TextBlock Style="{StaticResource SubText}" Text="Launch LiquidBar quietly when you sign in"/></StackPanel>
+              </CheckBox>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Style="{StaticResource H2}" Text="About"/>
+              <TextBlock x:Name="AboutText" Style="{StaticResource SubText}" Margin="0,0,0,12"/>
+              <WrapPanel>
+                <Button Content="Project on GitHub" Click="GitHub_Click"/>
+                <Button Content="Restore taskbar and exit" Click="Exit_Click"/>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+      </Grid>
+    </ScrollViewer>
+  </Grid>
+</Window>

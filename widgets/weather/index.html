@@ -1,0 +1,96 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .head { display: flex; justify-content: space-between; align-items: center; }
+  #place { font-size: 14px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
+  .now { display: flex; align-items: center; gap: 12px; margin: 6px 0 10px; }
+  #icon { font-size: 40px; line-height: 1; }
+  #temp { font-size: 44px; font-weight: 600; line-height: 1; }
+  #desc { font-size: 13px; color: var(--sub); }
+  .days { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; font-size: 12px; }
+  .days div { background: rgba(255,255,255,.08); border-radius: 10px; padding: 5px 0; }
+  .days b { display: block; font-size: 18px; font-weight: 400; margin: 2px 0; }
+  form { display: none; gap: 6px; margin-top: 8px; }
+  form.open { display: flex; }
+  input { flex: 1; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.25); color: #fff; border-radius: 8px; padding: 4px 8px; font: inherit; font-size: 13px; outline: none; }
+  #msg { font-size: 13px; color: var(--sub); }
+</style>
+</head>
+<body>
+  <div class="glass">
+    <div class="head">
+      <span id="place">Set your city</span>
+      <span><button class="ghost" id="unit">°C</button> <button class="ghost" id="edit">City</button></span>
+    </div>
+    <div class="now"><span id="icon">⛅</span><div><div id="temp" class="tabular">–</div><div id="desc"></div></div></div>
+    <div class="days" id="days"></div>
+    <form id="form"><input id="city" placeholder="City name" autocomplete="off"><button class="ghost">Save</button></form>
+    <div id="msg"></div>
+  </div>
+<script>
+  const CODES = {0:['☀️','Clear'],1:['🌤️','Mostly clear'],2:['⛅','Partly cloudy'],3:['☁️','Cloudy'],45:['🌫️','Fog'],48:['🌫️','Fog'],
+    51:['🌦️','Drizzle'],53:['🌦️','Drizzle'],55:['🌦️','Drizzle'],61:['🌧️','Rain'],63:['🌧️','Rain'],65:['🌧️','Heavy rain'],
+    71:['🌨️','Snow'],73:['🌨️','Snow'],75:['❄️','Heavy snow'],77:['🌨️','Snow grains'],80:['🌦️','Showers'],81:['🌧️','Showers'],
+    82:['⛈️','Violent showers'],85:['🌨️','Snow showers'],86:['🌨️','Snow showers'],95:['⛈️','Thunderstorm'],96:['⛈️','Thunderstorm'],99:['⛈️','Thunderstorm']};
+  const $ = id => document.getElementById(id);
+  let loc = JSON.parse(localStorage.getItem('loc') || 'null');
+  let unit = localStorage.getItem('unit') || 'C';
+
+  function render(data) {
+    const c = data.current, d = data.daily;
+    const [icon, text] = CODES[c.weather_code] || ['🌡️', ''];
+    $('icon').textContent = icon;
+    $('temp').textContent = Math.round(c.temperature_2m) + '°';
+    $('desc').textContent = text + ' · feels ' + Math.round(c.apparent_temperature) + '°';
+    $('days').innerHTML = d.time.slice(0, 4).map((t, i) => {
+      const day = i === 0 ? 'Today' : new Date(t + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' });
+      return `<div>${day}<b>${(CODES[d.weather_code[i]] || ['🌡️'])[0]}</b>${Math.round(d.temperature_2m_max[i])}° / ${Math.round(d.temperature_2m_min[i])}°</div>`;
+    }).join('');
+    $('msg').textContent = '';
+  }
+
+  async function load() {
+    $('unit').textContent = '°' + unit;
+    if (!loc) { $('form').classList.add('open'); return; }
+    $('place').textContent = loc.name;
+    try {
+      const u = new URL('https://api.open-meteo.com/v1/forecast');
+      u.search = new URLSearchParams({
+        latitude: loc.lat, longitude: loc.lon, timezone: 'auto',
+        current: 'temperature_2m,apparent_temperature,weather_code',
+        daily: 'weather_code,temperature_2m_max,temperature_2m_min',
+        temperature_unit: unit === 'F' ? 'fahrenheit' : 'celsius'
+      });
+      const res = await fetch(u);
+      if (!res.ok) throw new Error(res.status);
+      render(await res.json());
+    } catch (e) {
+      $('msg').textContent = 'Offline. Retrying soon.';
+    }
+  }
+
+  $('edit').onclick = () => { $('form').classList.toggle('open'); $('city').focus(); };
+  $('unit').onclick = () => { unit = unit === 'C' ? 'F' : 'C'; localStorage.setItem('unit', unit); load(); };
+  $('form').onsubmit = async e => {
+    e.preventDefault();
+    const q = $('city').value.trim();
+    if (!q) return;
+    try {
+      const res = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(q));
+      const hit = (await res.json()).results?.[0];
+      if (!hit) { $('msg').textContent = 'City not found.'; return; }
+      loc = { name: [hit.name, hit.country_code].filter(Boolean).join(', '), lat: hit.latitude, lon: hit.longitude };
+      localStorage.setItem('loc', JSON.stringify(loc));
+      $('form').classList.remove('open');
+      load();
+    } catch { $('msg').textContent = 'Could not search right now.'; }
+  };
+
+  load();
+  setInterval(load, 15 * 60 * 1000);
+</script>
+</body>
+</html>

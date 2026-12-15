@@ -1,0 +1,43 @@
+# LiquidBar
+
+Liquid glass taskbar and desktop widgets for Windows 10 and 11.
+
+- **Taskbar styles:** Liquid Glass (frosted acrylic with a specular edge, sheen and a glow that follows your cursor), Acrylic, Blur, Transparent, or Normal.
+- **Tint:** any color, any strength.
+- **Smart:** can go solid while a window is maximized, and the highlights hide during fullscreen apps.
+- **Widgets:** install HTML widget packs from a `.zip`. Clock, System Monitor, Weather, Sticky Note and Calendar come built in. Drag them anywhere; right-click for options.
+- Runs from the tray. Exiting puts your taskbar back exactly as it was.
+
+## Install
+
+Download `LiquidBar-Setup-x.y.z.exe` from [Releases](https://github.com/OWNER/LiquidBar/releases) and run it. No admin rights needed. A portable zip is there too.
+
+The exe is not code-signed yet, so Windows SmartScreen will warn the first time. Click **More info → Run anyway**.
+
+### Windows 11
+
+Windows 11 draws a solid layer over the taskbar, which hides every glass effect. LiquidBar asks on first run whether to turn on its **Windows 11 taskbar helper**. The helper is a small DLL (`LiquidBarTAP.dll`) loaded into Explorer through the Windows XAML diagnostics API. It only fades the taskbar's background rectangle, and it restores it when you pick Normal or exit. Some antivirus tools flag this kind of loading. You can turn it off any time in Settings. Restarting Explorer unloads it completely.
+
+## Widgets
+
+A widget is a folder with a `widget.json` and an HTML page. Zip the folder and use **Settings → Widgets → Install from .zip**. See [docs/WIDGETS.md](docs/WIDGETS.md) for the format and the `LiquidBar` JavaScript API.
+
+Widgets run in WebView2, each on its own isolated origin. They can't touch your files or other widgets, and they can't navigate away from their own page.
+
+## Build from source
+
+Requirements: .NET 8 SDK, Visual Studio 2022 Build Tools with the C++ workload, and optionally Inno Setup 6 for the installer.
+
+```powershell
+./build.ps1 -Version 1.0.0
+```
+
+Output lands in `dist/`. Pushing a `v*` tag runs the same build on GitHub Actions and attaches the installer, portable zip and widget packs to a release.
+
+## Uninstall
+
+Use **Settings → Apps → LiquidBar → Uninstall**. The uninstaller restores the taskbar first.
+
+## License
+
+MIT

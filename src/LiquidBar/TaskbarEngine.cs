@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
+using System.Windows.Threading;
+
+namespace LiquidBar;
+
+/// <summary>
+/// Applies the chosen look to every taskbar. Explorer resets the accent whenever
+/// the Start menu opens, a window maximizes, etc., so it is reapplied on a timer.
+/// </summary>
+internal sealed class TaskbarEngine : IDisposable
+{
+    private readonly DispatcherTimer _timer;
+    private readonly Dictionary<IntPtr, SheenOverlay> _overlays = new();
+    private readonly HwndSource _messageWindow;
+    private readonly uint _taskbarCreatedMsg;
+    private bool _restored = true;
+    private int _tick;
+
+    public TaskbarEngine()
+    {
+        _taskbarCreatedMsg = Native.RegisterWindowMessage("TaskbarCreated");
+
+        // TaskbarCreated is broadcast only to top-level windows, so use a hidden popup.
+        var p = new HwndSourceParameters("LiquidBarEngine") { Width = 0, Height = 0, WindowStyle = unchecked((int)0x80000000) };
+        _messageWindow = new HwndSource(p);
+        _messageWindow.AddHook(WndProc);
+
+        _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
+        _timer.Tick += (_, _) => Apply();
+    }
+
+    public void Start()
+    {
+        Apply();
+        _timer.Start();
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if ((uint)msg == _taskbarCreatedMsg)
+        {
+            // Explorer restarted: old taskbar handles and the helper DLL are gone.
+            foreach (var o in _overlays.Values) o.Close();
+            _overlays.Clear();
+            Dispatcher.CurrentDispatcher.BeginInvoke(Apply, DispatcherPriority.Background);
+        }
+        return IntPtr.Zero;
+    }
+
+    public static List<IntPtr> FindTaskbars()
+    {
+        var list = new List<IntPtr>();
+        var main = Native.FindWindow("Shell_TrayWnd", null);
+        if (main != IntPtr.Zero) list.Add(main);
+        Native.EnumWindows((h, _) =>
+        {
+            if (Native.ClassOf(h) == "Shell_SecondaryTrayWnd") list.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+
+    public void Apply()
+    {
+        var s = SettingsStore.Current;
+        var taskbars = FindTaskbars();
+
+        bool useHelper = TapHelper.IsWindows11 && s.Win11Helper;
+        if (useHelper && s.Mode != TaskbarMode.Normal)
+        {
+            // Retry loading every ~5 s if Explorer was not ready.
+            if (!TapHelper.IsLoaded && _tick % 25 == 0) TapHelper.EnsureLoaded();
+        }
+
+        HashSet<IntPtr> maximizedMonitors = s.SolidWhenMaximized ? MonitorsWithMaximizedWindow() : new();
+        IntPtr fullscreenMonitor = FullscreenMonitor();
+        bool anyEffect = false;
+
+        foreach (var tb in taskbars)
+        {
+            var monitor = Native.MonitorFromWindow(tb, Native.MONITOR_DEFAULTTONEAREST);
+            var mode = maximizedMonitors.Contains(monitor) ? TaskbarMode.Normal : s.Mode;
+            anyEffect |= mode != TaskbarMode.Normal;
+            SetAccent(tb, mode, s);
+
+            bool wantSheen = mode == TaskbarMode.LiquidGlass && s.Sheen && monitor != fullscreenMonitor;
+            if (!_overlays.TryGetValue(tb, out var overlay))
+            {
+                if (!wantSheen) continue;
+                overlay = new SheenOverlay(tb);
+                _overlays[tb] = overlay;
+            }
+            overlay.CursorGlow = s.CursorGlow;
+            overlay.Sync(wantSheen);
+        }
+
+        foreach (var dead in _overlays.Keys.Where(h => !taskbars.Contains(h)).ToList())
+        {
+            _overlays[dead].Close();
+            _overlays.Remove(dead);
+        }
+
+        if (useHelper) TapHelper.SetBackgroundHidden(anyEffect);
+        else if (_tick % 25 == 0 && TapHelper.IsLoaded) TapHelper.SetBackgroundHidden(false);
+
+        _restored = false;
+        _tick++;
+    }
+
+    private static void SetAccent(IntPtr hwnd, TaskbarMode mode, AppSettings s)
+    {
+        uint tint = ToAbgr(s.TintColor, s.TintOpacity);
+        var policy = new Native.AccentPolicy();
+        switch (mode)
+        {
+            case TaskbarMode.Normal:
+                policy.AccentState = Native.AccentState.Disabled;
+                break;
+            case TaskbarMode.Clear:
+                policy.AccentState = Native.AccentState.TransparentGradient;
+                policy.AccentFlags = 2;
+                policy.GradientColor = tint;
+                break;
+            case TaskbarMode.Blur:
+                policy.AccentState = Native.AccentState.BlurBehind;
+                policy.AccentFlags = 2;
+                policy.GradientColor = tint;
+                break;
+            case TaskbarMode.Acrylic:
+                policy.AccentState = Native.AccentState.AcrylicBlurBehind;
+                policy.AccentFlags = 2;
+                policy.GradientColor = Math.Max(tint >> 24, 1u) << 24 | (tint & 0xFFFFFF);
+                break;
+            case TaskbarMode.LiquidGlass:
+                // Light acrylic with a faint tint; the overlay adds the glass highlights.
+                policy.AccentState = Native.AccentState.AcrylicBlurBehind;
+                policy.AccentFlags = 2;
+                uint alpha = (uint)Math.Clamp(s.TintOpacity * 255 / 100, 1, 255);
+                policy.GradientColor = alpha << 24 | (tint & 0xFFFFFF);
+                break;
+        }
+        Send(hwnd, policy);
+    }
+
+    private static void Send(IntPtr hwnd, Native.AccentPolicy policy)
+    {
+        int size = Marshal.SizeOf<Native.AccentPolicy>();
+        IntPtr ptr = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(policy, ptr, false);
+            var data = new Native.WindowCompositionAttribData
+            {
+                Attribute = Native.WCA_ACCENT_POLICY,
+                Data = ptr,
+                SizeOfData = size,
+            };
+            Native.SetWindowCompositionAttribute(hwnd, ref data);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(ptr);
+        }
+    }
+
+    public static uint ToAbgr(string hex, int opacityPercent)
+    {
+        hex = hex.TrimStart('#');
+        if (hex.Length != 6 || !uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb))
+            rgb = 0xFFFFFF;
+        uint r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+        uint a = (uint)Math.Clamp(opacityPercent * 255 / 100, 0, 255);
+        return a << 24 | b << 16 | g << 8 | r;
+    }
+
+    private static HashSet<IntPtr> MonitorsWithMaximizedWindow()
+    {
+        var set = new HashSet<IntPtr>();
+        Native.EnumWindows((h, _) =>
+        {
+            if (Native.IsWindowVisible(h) && Native.IsZoomed(h) && !Native.IsIconic(h) && !Native.IsCloaked(h))
+                set.Add(Native.MonitorFromWindow(h, Native.MONITOR_DEFAULTTONEAREST));
+            return true;
+        }, IntPtr.Zero);
+        return set;
+    }
+
+    private static IntPtr FullscreenMonitor()
+    {
+        var fg = Native.GetForegroundWindow();
+        if (fg == IntPtr.Zero || fg == Native.GetShellWindow()) return IntPtr.Zero;
+        var cls = Native.ClassOf(fg);
+        if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return IntPtr.Zero;
+        if (!Native.GetWindowRect(fg, out var r)) return IntPtr.Zero;
+        var mon = Native.MonitorFromWindow(fg, Native.MONITOR_DEFAULTTONEAREST);
+        var info = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
+        if (!Native.GetMonitorInfo(mon, ref info)) return IntPtr.Zero;
+        var m = info.rcMonitor;
+        return r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom ? mon : IntPtr.Zero;
+    }
+
+    /// <summary>Put every taskbar back to stock. Safe to call more than once.</summary>
+    public void Restore()
+    {
+        if (_restored) return;
+        _restored = true;
+        _timer.Stop();
+        foreach (var tb in FindTaskbars()) Send(tb, new Native.AccentPolicy { AccentState = Native.AccentState.Disabled });
+        TapHelper.SetBackgroundHidden(false);
+        foreach (var o in _overlays.Values) o.Close();
+        _overlays.Clear();
+    }
+
+    public static void RestoreStatic()
+    {
+        foreach (var tb in FindTaskbars()) Send(tb, new Native.AccentPolicy { AccentState = Native.AccentState.Disabled });
+        TapHelper.SetBackgroundHidden(false);
+    }
+
+    public void Dispose()
+    {
+        Restore();
+        _messageWindow.Dispose();
+    }
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: flex; flex-direction: column; }
+  .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  textarea {
+    flex: 1; resize: none; background: transparent; border: 0; outline: none; color: var(--text);
+    font: inherit; font-size: 15px; line-height: 1.45; text-shadow: inherit; user-select: text;
+  }
+  textarea::placeholder { color: var(--faint); }
+  #saved { font-size: 11px; color: var(--faint); transition: opacity .4s; }
+</style>
+</head>
+<body>
+  <div class="glass">
+    <div class="head"><span class="label">Note</span><span id="saved"></span></div>
+    <textarea id="text" placeholder="Write something…" spellcheck="true"></textarea>
+  </div>
+<script>
+  const text = document.getElementById('text');
+  const saved = document.getElementById('saved');
+  text.value = localStorage.getItem('note') || '';
+  let timer;
+  text.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      localStorage.setItem('note', text.value);
+      saved.textContent = 'Saved';
+      saved.style.opacity = 1;
+      setTimeout(() => saved.style.opacity = 0, 1200);
+    }, 400);
+  });
+</script>
+</body>
+</html>

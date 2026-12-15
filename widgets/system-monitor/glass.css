@@ -1,0 +1,40 @@
+/* Shared look for bundled widgets. Each widget keeps its own copy (see build step),
+   so packs stay self-contained when zipped. */
+:root {
+  --text: #fff;
+  --sub: rgba(255, 255, 255, .72);
+  --faint: rgba(255, 255, 255, .45);
+  --accent: #9cc3ff;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; background: transparent; overflow: hidden;
+  font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  color: var(--text); user-select: none; -webkit-font-smoothing: antialiased;
+}
+.glass {
+  position: absolute; inset: 8px; border-radius: 22px; padding: 16px 18px;
+  background:
+    linear-gradient(160deg, rgba(255,255,255,.26) 0%, rgba(255,255,255,.08) 38%, rgba(255,255,255,.04) 62%, rgba(255,255,255,.12) 100%),
+    rgba(18, 20, 28, .42);
+  border: 1px solid rgba(255, 255, 255, .28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    inset 0 -1px 0 rgba(255, 255, 255, .10),
+    0 6px 18px rgba(0, 0, 0, .28);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+  overflow: hidden;
+}
+.glass::before {
+  content: ""; position: absolute; left: -20%; right: -20%; top: -60%; height: 90%;
+  background: radial-gradient(ellipse at center, rgba(255,255,255,.22), rgba(255,255,255,0) 60%);
+  pointer-events: none;
+}
+.label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+button.ghost {
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.22); color: var(--text);
+  border-radius: 8px; padding: 2px 9px; font: inherit; font-size: 12px; cursor: pointer;
+}
+button.ghost:hover { background: rgba(255,255,255,.2); }
+button.ghost:active { transform: scale(.96); }
+.tabular { font-variant-numeric: tabular-nums; }
