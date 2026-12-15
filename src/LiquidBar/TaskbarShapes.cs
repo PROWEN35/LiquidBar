@@ -110,6 +110,9 @@ internal sealed class TaskbarShapes : IDisposable
         return dpi == 0 ? 1 : dpi / 96.0;
     }
 
+    /// <summary>Forget the applied region so the next Apply sets it again (needed after the glass accent changes).</summary>
+    public void Invalidate(IntPtr taskbar) => _applied.Remove(taskbar);
+
     public void Apply(IntPtr taskbar, List<Rect>? rects, double radius)
     {
         Apply(taskbar, rects, radius, null);

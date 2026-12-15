@@ -144,6 +144,32 @@ internal sealed class TaskbarEngine : IDisposable
 
     private readonly Dictionary<IntPtr, (List<System.Windows.Rect>? Shape, double Radius)> _lastShape = new();
 
+    /// <summary>
+    /// True while an auto-hidden taskbar is tucked away, leaving only its thin sliver on its own
+    /// screen. Windows draws the glass accent across the whole window and ignores the clip
+    /// region, so the rest of the bar would show as a band on the neighbouring monitor.
+    /// </summary>
+    private bool Tucked(IntPtr taskbar, Native.RECT r) =>
+        ClipToHome(taskbar, r) is System.Windows.Rect c && Math.Min(c.Width, c.Height) <= 4;
+
+    private readonly HashSet<IntPtr> _accentOff = new();
+    private readonly Dictionary<IntPtr, TaskbarMode> _lastMode = new();
+    private readonly Dictionary<IntPtr, TaskbarMode> _accentNow = new();
+
+    /// <summary>
+    /// Set the glass accent. When it changes, Windows stops honouring the window's clip region
+    /// for the glass, so the region is re-applied right after.
+    /// </summary>
+    private void Accent(IntPtr tb, TaskbarMode mode, AppSettings s)
+    {
+        SetAccent(tb, mode, s);
+        if (!_accentNow.TryGetValue(tb, out var was) || was != mode)
+        {
+            _accentNow[tb] = mode;
+            _shapes.Invalidate(tb);
+        }
+    }
+
     private static bool Inside(Native.RECT r, Native.RECT m) =>
         r.Left >= m.Left && r.Top >= m.Top && r.Right <= m.Right && r.Bottom <= m.Bottom;
 
@@ -158,6 +184,10 @@ internal sealed class TaskbarEngine : IDisposable
             {
                 var last = _lastShape.TryGetValue(tb, out var ls) ? ls : (null, 0);
                 _shapes.Apply(tb, last.Shape, last.Radius, ClipToHome(tb, r));
+                // Glass off while tucked away, back on the moment it starts sliding out.
+                bool tucked = Tucked(tb, r);
+                if (tucked && _accentOff.Add(tb)) Accent(tb, TaskbarMode.Normal, SettingsStore.Current);
+                else if (!tucked && _accentOff.Remove(tb)) Accent(tb, _lastMode.TryGetValue(tb, out var lm) ? lm : SettingsStore.Current.Mode, SettingsStore.Current);
             }
 
             bool shown = IsShown(tb);
@@ -241,9 +271,12 @@ internal sealed class TaskbarEngine : IDisposable
             bool solid = maximizedMonitors.Contains(monitor);
             var mode = solid ? TaskbarMode.Normal : s.Mode;
             anyEffect |= mode != TaskbarMode.Normal;
-            SetAccent(tb, mode, s);
-
             Native.GetWindowRect(tb, out var bounds);
+            _lastMode[tb] = mode;
+            bool tucked = Tucked(tb, bounds);
+            if (tucked) _accentOff.Add(tb); else _accentOff.Remove(tb);
+            Accent(tb, tucked ? TaskbarMode.Normal : mode, s);
+
             var target = solid ? null : _shapes.Compute(tb, bounds, s.Shape, s);
             List<System.Windows.Rect>? shape;
             if (target == null)
