@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Windows;
 using Microsoft.Web.WebView2.Core;
 
 namespace LiquidBar;
@@ -219,6 +220,9 @@ public sealed class WidgetManager
         window.Closed += (_, _) => _windows.Remove(id);
         window.Show();
         await window.InitializeAsync();
+        _glassState.Clear(); // resend merge state once the page is listening
+        await System.Threading.Tasks.Task.Delay(600);
+        UpdateMerge();
         Changed?.Invoke();
     }
 
@@ -233,6 +237,172 @@ public sealed class WidgetManager
     private void CloseWindow(string id)
     {
         if (_windows.Remove(id, out var w)) w.Close();
+    }
+
+    // ---------- liquid merge between widgets ----------
+
+    private const double ReachDistance = 70;  // window gap (DIP) where edges start reaching
+    private const double SnapDistance = 14;   // window gap (DIP) that snaps on drop
+    private const double MinOverlap = 30;     // shared edge length needed to interact
+    private readonly Dictionary<WidgetWindow, string> _glassState = new();
+
+    private sealed class Join
+    {
+        public readonly Dictionary<string, bool> Joined = new() { ["l"] = false, ["r"] = false, ["t"] = false, ["b"] = false };
+        public readonly Dictionary<string, double> Reach = new() { ["l"] = 0, ["r"] = 0, ["t"] = 0, ["b"] = 0 };
+        public readonly Dictionary<string, double> At = new() { ["l"] = 0, ["r"] = 0, ["t"] = 0, ["b"] = 0 };
+        public readonly Dictionary<string, bool> Square = new() { ["tl"] = false, ["tr"] = false, ["bl"] = false, ["br"] = false };
+    }
+
+    public void OnWidgetMoved() => UpdateMerge();
+
+    /// <summary>On drop, a widget close to another snaps flush against it so the two fuse.</summary>
+    internal void OnWidgetDropped(WidgetWindow w)
+    {
+        var a = w.Bounds;
+        double bestGap = double.MaxValue;
+        Point? target = null;
+        foreach (var v in _windows.Values)
+        {
+            if (v == w || !v.IsVisible) continue;
+            var b = v.Bounds;
+            double ovY = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top);
+            double ovX = Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left);
+            // Align tops/lefts when they are nearly level, so the pair reads as one slab.
+            double alignTop = Math.Abs(a.Top - b.Top) < 24 ? b.Top : a.Top;
+            double alignLeft = Math.Abs(a.Left - b.Left) < 24 ? b.Left : a.Left;
+            void Consider(double gap, Point p)
+            {
+                if (Math.Abs(gap) <= SnapDistance && Math.Abs(gap) < bestGap) { bestGap = Math.Abs(gap); target = p; }
+            }
+            if (ovY > MinOverlap)
+            {
+                Consider(b.Left - a.Right, new Point(b.Left - a.Width, alignTop));   // a left of b
+                Consider(a.Left - b.Right, new Point(b.Right, alignTop));            // a right of b
+            }
+            if (ovX > MinOverlap)
+            {
+                Consider(b.Top - a.Bottom, new Point(alignLeft, b.Top - a.Height));  // a above b
+                Consider(a.Top - b.Bottom, new Point(alignLeft, b.Bottom));          // a below b
+            }
+        }
+        if (target is Point t && (Math.Abs(t.X - a.Left) > 0.5 || Math.Abs(t.Y - a.Top) > 0.5)) w.GlideTo(t.X, t.Y);
+        UpdateMerge();
+    }
+
+    public void UpdateMerge()
+    {
+        var wins = _windows.Values.Where(x => x.IsVisible).ToList();
+        foreach (var w in wins)
+        {
+            var j = new Join();
+            var a = w.Bounds;
+            foreach (var v in wins)
+            {
+                if (v == w) continue;
+                var b = v.Bounds;
+                double ovY = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top);
+                if (ovY > MinOverlap)
+                {
+                    double midY = (Math.Max(a.Top, b.Top) + Math.Min(a.Bottom, b.Bottom)) / 2 - a.Top;
+                    Relate(j, "r", b.Left - a.Right, midY, b.Top <= a.Top + 24, b.Bottom >= a.Bottom - 24, "tr", "br");
+                    Relate(j, "l", a.Left - b.Right, midY, b.Top <= a.Top + 24, b.Bottom >= a.Bottom - 24, "tl", "bl");
+                }
+                double ovX = Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left);
+                if (ovX > MinOverlap)
+                {
+                    double midX = (Math.Max(a.Left, b.Left) + Math.Min(a.Right, b.Right)) / 2 - a.Left;
+                    Relate(j, "b", b.Top - a.Bottom, midX, b.Left <= a.Left + 24, b.Right >= a.Right - 24, "bl", "br");
+                    Relate(j, "t", a.Top - b.Bottom, midX, b.Left <= a.Left + 24, b.Right >= a.Right - 24, "tl", "tr");
+                }
+            }
+
+            string json = JsonSerializer.Serialize(new
+            {
+                type = "glass",
+                joined = j.Joined,
+                reach = j.Reach.ToDictionary(k => k.Key, k => Math.Round(k.Value, 2)),
+                at = j.At.ToDictionary(k => k.Key, k => Math.Round(k.Value)),
+                square = j.Square,
+            });
+            if (!_glassState.TryGetValue(w, out var prev) || prev != json)
+            {
+                _glassState[w] = json;
+                w.Post(json);
+            }
+        }
+        foreach (var gone in _glassState.Keys.Where(k => !wins.Contains(k)).ToList()) _glassState.Remove(gone);
+    }
+
+    private static void Relate(Join j, string side, double gap, double at, bool coversFirst, bool coversSecond, string firstCorner, string secondCorner)
+    {
+        if (gap < -2 || gap > ReachDistance) return;
+        if (Math.Abs(gap) <= 1.5)
+        {
+            j.Joined[side] = true;
+            j.Reach[side] = 0;
+            if (coversFirst) j.Square[firstCorner] = true;
+            if (coversSecond) j.Square[secondCorner] = true;
+            return;
+        }
+        if (j.Joined[side]) return;
+        double reach = 1 - gap / ReachDistance;
+        if (reach > j.Reach[side])
+        {
+            j.Reach[side] = reach;
+            j.At[side] = at;
+        }
+    }
+
+    /// <summary>Debug only: render clock + weather apart, reaching, and merged.</summary>
+    public async Task DebugMergeAsync(string folder)
+    {
+        System.IO.Directory.CreateDirectory(folder);
+        foreach (var id in new[] { "clock", "weather" })
+            if (!_windows.ContainsKey(id)) await ShowAsync(id);
+        await Task.Delay(2500);
+        var clock = _windows["clock"];
+        var weather = _windows["weather"];
+
+        async Task Shot(string name, double gap)
+        {
+            clock.Left = 300; clock.Top = 300;
+            weather.Left = 300 + clock.Bounds.Width + gap; weather.Top = 300;
+            UpdateMerge();
+            await Task.Delay(1200);
+            var a = await clock.CaptureAsync();
+            var b = await weather.CaptureAsync();
+            if (a == null || b == null) return;
+            double w = clock.Bounds.Width + gap + weather.Bounds.Width + 80, h = Math.Max(clock.Bounds.Height, weather.Bounds.Height) + 80;
+            var v = new System.Windows.Media.DrawingVisual();
+            using (var dc = v.RenderOpen())
+            {
+                dc.DrawRectangle(new System.Windows.Media.LinearGradientBrush(
+                    System.Windows.Media.Color.FromRgb(0x2A, 0x4E, 0x9E), System.Windows.Media.Color.FromRgb(0xC2, 0x6A, 0x8A), 20), null, new Rect(0, 0, w, h));
+                BitmapLoad(dc, a, new Rect(40, 40, clock.Bounds.Width, clock.Bounds.Height));
+                BitmapLoad(dc, b, new Rect(40 + clock.Bounds.Width + gap, 40, weather.Bounds.Width, weather.Bounds.Height));
+            }
+            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(w * 2), (int)(h * 2), 192, 192, System.Windows.Media.PixelFormats.Pbgra32);
+            bmp.Render(v);
+            var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using var fs = System.IO.File.Create(System.IO.Path.Combine(folder, name + ".png"));
+            enc.Save(fs);
+        }
+
+        static void BitmapLoad(System.Windows.Media.DrawingContext dc, byte[] png, Rect at)
+        {
+            var img = new System.Windows.Media.Imaging.BitmapImage();
+            img.BeginInit();
+            img.StreamSource = new System.IO.MemoryStream(png);
+            img.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            img.EndInit();
+            dc.DrawImage(img, at);
+        }
+
+        await Shot("1-apart", 120);
+        await Shot("2-reaching", 10);
+        await Shot("3-merged", 0);
     }
 
     public bool AnyWants(string permission) => _windows.Values.Any(w => w.Manifest.Wants(permission));

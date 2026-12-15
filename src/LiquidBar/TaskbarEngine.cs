@@ -70,19 +70,53 @@ internal sealed class TaskbarEngine : IDisposable
     {
         if (!_autoHide) return true;
         if (!Native.GetWindowRect(taskbar, out var r) || r.Height < 4) return false;
+        return HomeMonitor(taskbar, r) is Native.RECT home && Inside(r, home);
+    }
 
-        var monitor = Native.MonitorFromRect(ref r, Native.MONITOR_DEFAULTTONULL);
-        if (monitor != IntPtr.Zero)
+    /// <summary>
+    /// The monitor a taskbar belongs to. When the bar is fully on one screen that is its home.
+    /// When it is auto-hidden it straddles two screens and its home is the one holding only
+    /// the thin sliver (the smallest overlap).
+    /// </summary>
+    private Native.RECT? HomeMonitor(IntPtr taskbar, Native.RECT r)
+    {
+        var monitors = new List<Native.RECT>();
+        Native.EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr _, IntPtr _, ref Native.RECT m, IntPtr _) => { monitors.Add(m); return true; }, IntPtr.Zero);
+
+        foreach (var m in monitors)
         {
-            var info = new Native.MONITORINFO { cbSize = Marshal.SizeOf<Native.MONITORINFO>() };
-            if (Native.GetMonitorInfo(monitor, ref info) && Inside(r, info.rcMonitor))
+            if (Inside(r, m))
             {
-                _homeMonitor[taskbar] = info.rcMonitor;
-                return true;
+                _homeMonitor[taskbar] = m;
+                return m;
             }
         }
-        return _homeMonitor.TryGetValue(taskbar, out var home) && Inside(r, home);
+        if (_homeMonitor.TryGetValue(taskbar, out var cached)) return cached;
+
+        Native.RECT? best = null;
+        long bestArea = long.MaxValue;
+        foreach (var m in monitors)
+        {
+            long w = Math.Min(r.Right, m.Right) - Math.Max(r.Left, m.Left);
+            long h = Math.Min(r.Bottom, m.Bottom) - Math.Max(r.Top, m.Top);
+            if (w <= 0 || h <= 0) continue;
+            if (w * h < bestArea) { bestArea = w * h; best = m; }
+        }
+        if (best is Native.RECT b) _homeMonitor[taskbar] = b;
+        return best;
     }
+
+    /// <summary>Window-relative clip keeping a taskbar on its own monitor, or null if it already is.</summary>
+    private System.Windows.Rect? ClipToHome(IntPtr taskbar, Native.RECT r)
+    {
+        if (!_autoHide || HomeMonitor(taskbar, r) is not Native.RECT m || Inside(r, m)) return null;
+        double left = Math.Max(r.Left, m.Left) - r.Left, top = Math.Max(r.Top, m.Top) - r.Top;
+        double right = Math.Min(r.Right, m.Right) - r.Left, bottom = Math.Min(r.Bottom, m.Bottom) - r.Top;
+        if (right <= left || bottom <= top) return new System.Windows.Rect(0, 0, 0, 0);
+        return new System.Windows.Rect(left, top, right - left, bottom - top);
+    }
+
+    private readonly Dictionary<IntPtr, (List<System.Windows.Rect>? Shape, double Radius)> _lastShape = new();
 
     private static bool Inside(Native.RECT r, Native.RECT m) =>
         r.Left >= m.Left && r.Top >= m.Top && r.Right <= m.Right && r.Bottom <= m.Bottom;
@@ -93,6 +127,13 @@ internal sealed class TaskbarEngine : IDisposable
         bool reappeared = false;
         foreach (var tb in FindTaskbars())
         {
+            // Keep the sliding bar clipped to its own screen every frame of the slide.
+            if (Native.GetWindowRect(tb, out var r))
+            {
+                var last = _lastShape.TryGetValue(tb, out var ls) ? ls : (null, 0);
+                _shapes.Apply(tb, last.Shape, last.Radius, ClipToHome(tb, r));
+            }
+
             bool shown = IsShown(tb);
             if (!shown)
             {
@@ -179,7 +220,8 @@ internal sealed class TaskbarEngine : IDisposable
             Native.GetWindowRect(tb, out var bounds);
             var shape = solid ? null : _shapes.Compute(tb, bounds, s.Shape, s);
             double radius = TaskbarShapes.Radius(tb, shape, s);
-            _shapes.Apply(tb, shape, radius);
+            _lastShape[tb] = (shape, radius);
+            _shapes.Apply(tb, shape, radius, ClipToHome(tb, bounds));
 
             bool glass = mode == TaskbarMode.LiquidGlass && s.Sheen;
             bool border = !solid && s.Border != BorderStyle.Off;

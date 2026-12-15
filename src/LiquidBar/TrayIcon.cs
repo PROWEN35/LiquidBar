@@ -150,7 +150,7 @@ internal sealed class TrayIcon : IDisposable
         foreach (var (mode, label) in Modes)
         {
             var m = mode;
-            style.Items.Add(Item(label, "", () => { SettingsStore.Current.Mode = m; App.SettingsChanged(); }, s.Mode == mode));
+            style.Items.Add(Item(label, "", () => App.SetMode(m), s.Mode == mode));
         }
         menu.Items.Add(style);
 

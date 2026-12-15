@@ -68,24 +68,60 @@ internal sealed class TaskbarShapes : IDisposable
 
     public void Apply(IntPtr taskbar, List<Rect>? rects, double radius)
     {
-        if (rects == null)
+        Apply(taskbar, rects, radius, null);
+    }
+
+    /// <param name="clip">
+    /// Optional window-relative rect the taskbar must stay inside (its own monitor). An
+    /// auto-hidden taskbar slides mostly onto the neighbouring screen; clipping keeps only
+    /// the sliver on its own screen, which is all Windows needs to slide it back in.
+    /// </param>
+    public void Apply(IntPtr taskbar, List<Rect>? rects, double radius, Rect? clip)
+    {
+        if (rects == null && clip == null)
         {
             if (_applied.Remove(taskbar)) Native.SetWindowRgn(taskbar, IntPtr.Zero, true);
             return;
         }
 
-        string key = string.Join(";", rects.Select(r => $"{r.X:0},{r.Y:0},{r.Width:0},{r.Height:0}")) + $"|{radius:0}";
+        string key = (rects == null ? "full" : string.Join(";", rects.Select(r => $"{r.X:0},{r.Y:0},{r.Width:0},{r.Height:0}")))
+                     + $"|{radius:0}|" + (clip is Rect c ? $"{c.X:0},{c.Y:0},{c.Width:0},{c.Height:0}" : "-");
         bool lost = !HasRegion(taskbar); // Explorer drops the region when it resizes the bar
         if (!lost && _applied.TryGetValue(taskbar, out var prev) && prev == key) return;
 
-        IntPtr region = Native.CreateRectRgn(0, 0, 0, 0);
-        int d = (int)Math.Round(radius * 2);
-        foreach (var r in rects)
+        IntPtr region;
+        if (rects != null)
         {
-            var part = Native.CreateRoundRectRgn((int)r.Left, (int)r.Top, (int)r.Right + 1, (int)r.Bottom + 1, d, d);
-            Native.CombineRgn(region, region, part, Native.RGN_OR);
-            Native.DeleteObject(part);
+            region = Native.CreateRectRgn(0, 0, 0, 0);
+            int d = (int)Math.Round(radius * 2);
+            foreach (var r in rects)
+            {
+                var part = Native.CreateRoundRectRgn((int)r.Left, (int)r.Top, (int)r.Right + 1, (int)r.Bottom + 1, d, d);
+                Native.CombineRgn(region, region, part, Native.RGN_OR);
+                Native.DeleteObject(part);
+            }
         }
+        else
+        {
+            region = Native.CreateRectRgn(-10000, -10000, 10000, 10000);
+        }
+
+        if (clip is Rect cr)
+        {
+            // Keep a full-width 4px band on the screen edge so the mouse can still
+            // bring the hidden taskbar back, even where islands leave gaps.
+            if (rects != null && cr.Width > 0 && cr.Height > 0)
+            {
+                double bandTop = cr.Top <= 0.5 ? cr.Top : cr.Bottom - 4;
+                var band = Native.CreateRectRgn((int)cr.Left, (int)bandTop, (int)cr.Right, (int)(bandTop + 4));
+                Native.CombineRgn(region, region, band, Native.RGN_OR);
+                Native.DeleteObject(band);
+            }
+            var clipRgn = Native.CreateRectRgn((int)cr.Left, (int)cr.Top, (int)cr.Right, (int)cr.Bottom);
+            Native.CombineRgn(region, region, clipRgn, 1 /* RGN_AND */);
+            Native.DeleteObject(clipRgn);
+        }
+
         if (Native.SetWindowRgn(taskbar, region, true) == 0) Native.DeleteObject(region); // on success Windows owns it
         _applied[taskbar] = key;
     }

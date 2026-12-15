@@ -115,6 +115,8 @@ public partial class SettingsWindow : Window
         if (NavWidgets.IsChecked == true) RefreshWidgets();
     }
 
+    public void RefreshFromSettings() => LoadValues();
+
     private void LoadValues()
     {
         _loading = true;
@@ -167,10 +169,7 @@ public partial class SettingsWindow : Window
     {
         if (_loading) return;
         if (Enum.TryParse<TaskbarMode>(((RadioButton)sender).Uid, out var mode))
-        {
-            SettingsStore.Current.Mode = mode;
-            App.SettingsChanged();
-        }
+            App.SetMode(mode);
     }
 
     private void Shape_Checked(object sender, RoutedEventArgs e)

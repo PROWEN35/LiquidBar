@@ -63,7 +63,12 @@ internal sealed class WidgetWindow : Window
             _state.Y = Top;
             SettingsStore.Save();
         };
-        LocationChanged += (_, _) => { _saveTimer.Stop(); _saveTimer.Start(); };
+        LocationChanged += (_, _) =>
+        {
+            _saveTimer.Stop();
+            _saveTimer.Start();
+            _manager.OnWidgetMoved();
+        };
     }
 
     private static bool OnAnyScreen(double x, double y) =>
@@ -177,7 +182,94 @@ internal sealed class WidgetWindow : Window
     wv.postMessage({ type: 'drag' });
   }, true);
   document.addEventListener('contextmenu', e => { e.preventDefault(); wv.postMessage({ type: 'menu' }); });
+
+  // Liquid merge: widgets near each other reach toward each other; touching ones fuse.
+  const spring = 'cubic-bezier(.34,1.56,.64,1)';
+  const css = `
+    .glass { transition: left .45s ${spring}, right .45s ${spring}, top .45s ${spring}, bottom .45s ${spring},
+             border-radius .45s ${spring}, border-color .3s ease, box-shadow .3s ease; }
+    html[data-j-l] .glass { left: 0; border-left-color: transparent; }
+    html[data-j-r] .glass { right: 0; border-right-color: transparent; }
+    html[data-j-t] .glass { top: 0; border-top-color: transparent; box-shadow: 0 8px 24px rgba(0,0,0,.30); }
+    html[data-j-b] .glass { bottom: 0; border-bottom-color: transparent; }
+    html[data-sq-tl] .glass { border-top-left-radius: 0; }
+    html[data-sq-tr] .glass { border-top-right-radius: 0; }
+    html[data-sq-bl] .glass { border-bottom-left-radius: 0; }
+    html[data-sq-br] .glass { border-bottom-right-radius: 0; }
+    .lb-reach { position: absolute; pointer-events: none; opacity: 0; z-index: 5;
+                background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.03)), rgba(24,26,32,.62);
+                transition: opacity .18s ease; }`;
+  const sides = ['l', 'r', 't', 'b'];
+  const blobs = {};
+  function setup() {
+    if (!document.querySelector('.glass') || document.getElementById('lb-merge-style')) return;
+    const style = document.createElement('style');
+    style.id = 'lb-merge-style';
+    style.textContent = css;
+    document.head.appendChild(style);
+    for (const s of sides) {
+      const b = document.createElement('div');
+      b.className = 'lb-reach';
+      document.body.appendChild(b);
+      blobs[s] = b;
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup); else setup();
+
+  window.LiquidBar.on('glass', m => {
+    setup();
+    const root = document.documentElement;
+    for (const s of sides) root.toggleAttribute('data-j-' + s, !!m.joined[s]);
+    for (const c of ['tl', 'tr', 'bl', 'br']) root.toggleAttribute('data-sq-' + c, !!m.square[c]);
+    const W = innerWidth, H = innerHeight, inset = 8;
+    for (const s of sides) {
+      const b = blobs[s]; if (!b) continue;
+      const r = m.reach[s] || 0, at = m.at[s] || 0;
+      if (r < 0.02) { b.style.opacity = 0; continue; }
+      // Half-ellipse bulging out of the card edge toward the neighbour (up to the window edge).
+      const depth = 2 + (inset - 2) * r, len = 34 + 56 * r;
+      b.style.opacity = Math.min(1, r * 1.6);
+      if (s === 'l' || s === 'r') {
+        Object.assign(b.style, { width: depth + 'px', height: len + 'px', top: Math.max(inset, Math.min(H - inset - len, at - len / 2)) + 'px',
+          left: s === 'l' ? (inset - depth) + 'px' : (W - inset) + 'px',
+          borderRadius: s === 'l' ? '100% 0 0 100% / 50% 0 0 50%' : '0 100% 100% 0 / 0 50% 50% 0' });
+      } else {
+        Object.assign(b.style, { height: depth + 'px', width: len + 'px', left: Math.max(inset, Math.min(W - inset - len, at - len / 2)) + 'px',
+          top: s === 't' ? (inset - depth) + 'px' : (H - inset) + 'px',
+          borderRadius: s === 't' ? '50% 50% 0 0 / 100% 100% 0 0' : '0 0 50% 50% / 0 0 100% 100%' });
+      }
+    }
+  });
 })();";
+    }
+
+    /// <summary>Window bounds in DIPs.</summary>
+    public Rect Bounds => new(Left, Top, ActualWidth > 0 ? ActualWidth : Width, ActualHeight > 0 ? ActualHeight : Height);
+
+    /// <summary>Glide to a new position (used when snapping next to another widget).</summary>
+    public void GlideTo(double left, double top)
+    {
+        var from = new Point(Left, Top);
+        var start = DateTime.UtcNow;
+        var timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
+        timer.Tick += (_, _) =>
+        {
+            double t = Math.Min(1, (DateTime.UtcNow - start).TotalMilliseconds / 180);
+            double e = 1 - Math.Pow(1 - t, 4); // strong ease-out
+            Left = from.X + (left - from.X) * e;
+            Top = from.Y + (top - from.Y) * e;
+            if (t >= 1) timer.Stop();
+        };
+        timer.Start();
+    }
+
+    /// <summary>Debug: PNG of the widget page.</summary>
+    public async Task<byte[]?> CaptureAsync()
+    {
+        if (_web.CoreWebView2 == null) return null;
+        using var ms = new System.IO.MemoryStream();
+        await _web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+        return ms.ToArray();
     }
 
     public void Post(string json)
@@ -200,6 +292,7 @@ internal sealed class WidgetWindow : Window
                     Native.ReleaseCapture();
                     Native.SendMessage(_hwnd, Native.WM_NCLBUTTONDOWN, new IntPtr(Native.HTCAPTION), IntPtr.Zero);
                     if (!_state.OnTop) SendToBottom();
+                    _manager.OnWidgetDropped(this); // snap + merge with a nearby widget
                     break;
                 case "menu":
                     ShowMenu();

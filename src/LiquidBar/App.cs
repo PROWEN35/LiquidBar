@@ -160,6 +160,10 @@ public static class App
 
         if (firstRun) _app.Dispatcher.BeginInvoke(() => ShowSettings(), DispatcherPriority.ApplicationIdle);
 
+        var mergeShots = Environment.GetEnvironmentVariable("LIQUIDBAR_MERGE_SNAPSHOTS");
+        if (!string.IsNullOrEmpty(mergeShots))
+            _app.Dispatcher.BeginInvoke(async () => await Widgets.DebugMergeAsync(mergeShots), DispatcherPriority.ApplicationIdle);
+
         var trayShot = Environment.GetEnvironmentVariable("LIQUIDBAR_TRAY_SNAPSHOT");
         if (!string.IsNullOrEmpty(trayShot))
             _app.Dispatcher.BeginInvoke(async () => await _tray!.DebugRenderAsync(trayShot), DispatcherPriority.ApplicationIdle);
@@ -207,6 +211,19 @@ public static class App
         if (page != null) _settings.ShowPage(page);
         if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
         _settings.Activate();
+    }
+
+    /// <summary>
+    /// Liquid Glass means glass only where the icons are: picking it turns a full-width bar
+    /// into islands so the rest of the taskbar disappears and the wallpaper shows through.
+    /// </summary>
+    public static void SetMode(TaskbarMode mode)
+    {
+        var s = SettingsStore.Current;
+        s.Mode = mode;
+        if (mode == TaskbarMode.LiquidGlass && s.Shape == TaskbarShape.Full) s.Shape = TaskbarShape.Islands;
+        SettingsChanged();
+        _settings?.RefreshFromSettings();
     }
 
     public static void SettingsChanged()
