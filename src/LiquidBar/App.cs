@@ -11,7 +11,7 @@ public static class App
     private const string MutexName = "LiquidBar_SingleInstance";
     private const string ShowEventName = "LiquidBar_ShowSettings";
 
-    public const string RepoUrl = "https://github.com/OWNER/LiquidBar";
+    public const string RepoUrl = "https://github.com/PROWEN35/LiquidBar";
 
     internal static TaskbarEngine Engine { get; private set; } = null!;
     internal static WidgetManager Widgets { get; private set; } = null!;

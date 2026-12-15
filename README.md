@@ -19,7 +19,7 @@ Glass taskbar styles, a music island and desktop widgets for Windows 10 and 11.
 
 ## Install
 
-Download `LiquidBar-Setup-x.y.z.exe` from [Releases](https://github.com/OWNER/LiquidBar/releases) and run it. No admin rights needed. A portable zip is there too.
+Download `LiquidBar-Setup-x.y.z.exe` from [Releases](https://github.com/PROWEN35/LiquidBar/releases) and run it. No admin rights needed. A portable zip is there too.
 
 The exe is not code-signed yet, so Windows SmartScreen will warn the first time. Click **More info → Run anyway**.
 
