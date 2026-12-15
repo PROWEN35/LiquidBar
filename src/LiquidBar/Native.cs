@@ -184,6 +184,16 @@ internal static class Native
     [DllImport("gdi32.dll")]
     public static extern IntPtr CreateRectRgn(int x1, int y1, int x2, int y2);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT
+    {
+        public int X, Y;
+        public POINT(int x, int y) { X = x; Y = y; }
+    }
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreatePolygonRgn(POINT[] points, int count, int fillMode);
+
     [DllImport("gdi32.dll")]
     public static extern int CombineRgn(IntPtr dest, IntPtr src1, IntPtr src2, int mode);
 

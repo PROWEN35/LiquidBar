@@ -154,7 +154,7 @@ public static class App
             {
                 _island ??= new MusicIsland();
                 _previewUntil = DateTime.UtcNow.AddMinutes(1);
-                await _island.DebugSnapshotsAsync(snapshotDir);
+                await _island.DebugSnapshotsAsync(snapshotDir, MusicIsland.DemoArt());
             }, DispatcherPriority.ApplicationIdle);
         }
 

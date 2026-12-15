@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -18,10 +19,13 @@ namespace LiquidBar;
 
 /// <summary>
 /// A liquid-glass "music island" that oozes out of the taskbar while something plays.
-/// It rests as a thin glowing nub on the taskbar edge, swells into a pill, and morphs
-/// into a full player (with volume) on hover. Drag it away and a gooey neck stretches
-/// until it snaps, leaving a floating mini player; drop it near the taskbar and it
-/// merges back in. All motion is spring physics, so it wobbles like liquid.
+/// It rests as a glowing nub on the taskbar edge, swells into a pill, and morphs into a
+/// full player (with volume) on hover. Drag it away and a gooey neck stretches until it
+/// snaps, leaving a floating mini player; drop it near the taskbar and it merges back.
+///
+/// Look: real blur of whatever is behind (DWM blur clipped to the island shape every
+/// frame), tinted with colours pulled from the album art, with a refraction rim that is
+/// white on top and album-coloured underneath. All motion is spring physics.
 /// </summary>
 internal sealed class MusicIsland : Window
 {
@@ -43,54 +47,83 @@ internal sealed class MusicIsland : Window
         }
     }
 
-    // Canvas size in DIPs. Transparent pixels are click-through, so the big canvas is harmless.
     private const double CanvasW = 520, CanvasH = 360;
     private const double DetachDistance = 120;
+    private const double RestNeck = 0.5; // subtle drip at rest; full neck only while pulling
     private static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    private static readonly FontFamily Display = new("Segoe UI Variable Display, Segoe UI");
+    private static readonly FontFamily Text = new("Segoe UI Variable Text, Segoe UI");
+    private static readonly IEasingFunction EaseOut = new QuinticEase { EasingMode = EasingMode.EaseOut };
+
+    // Expanded / compact / nub sizes.
+    private const double ExpW = 392, ExpH = 168, ExpR = 30;
+    private const double CmpW = 290, CmpH = 50, CmpR = 25;
+    private const double NubW = 112, NubH = 7, NubR = 3.5;
 
     // Shape springs: width and height use different stiffness so the morph "blobs".
-    private readonly Spring _w = new(60, 260, 20), _h = new(6, 170, 15), _r = new(3, 220, 22);
+    private readonly Spring _w = new(60, 280, 22), _h = new(6, 180, 17), _r = new(3, 240, 24);
     private readonly Spring _tx = new(0, 240, 14), _ty = new(0, 240, 14), _gap = new(0, 200, 20);
     private readonly Spring _sx = new(1, 300, 12), _sy = new(1, 300, 12);
     private readonly Spring _neck = new(0, 160, 18), _alpha = new(0, 140, 22);
-    private readonly Spring _compactOpacity = new(0, 400, 40), _expandedOpacity = new(0, 300, 34);
+    private readonly Spring _compactOpacity = new(0, 420, 42), _expandedOpacity = new(0, 260, 30);
 
     private readonly Canvas _root = new() { Width = CanvasW, Height = CanvasH };
-    private readonly Path _neckPath = new();
+    private readonly Path _neckPath = new() { IsHitTestVisible = false };
     private readonly Grid _card = new();
     private readonly ScaleTransform _cardScale = new(1, 1);
     private readonly RectangleGeometry _clip = new();
-    private readonly Image _artBlur = new() { Stretch = Stretch.UniformToFill, Opacity = 0.5 };
+    private readonly Image _artBlur = new() { Stretch = Stretch.UniformToFill, Opacity = 0.38 };
     private readonly RadialGradientBrush _spec = new();
+    private readonly Border _rim = new() { IsHitTestVisible = false };
+    private readonly Border _innerRim = new() { IsHitTestVisible = false, Margin = new Thickness(1) };
+
     private readonly Grid _compact = new();
     private readonly Grid _expanded = new();
+    private readonly TranslateTransform _compactShift = new();
+    private readonly TranslateTransform _expandedShift = new();
+    private readonly BlurEffect _compactBlur = new() { Radius = 0 };
+    private readonly BlurEffect _expandedBlur = new() { Radius = 0 };
     private readonly Border _compactArt = new();
     private readonly Border _expandedArt = new();
     private readonly TextBlock _compactTitle = new();
+    private readonly TextBlock _compactArtist = new();
     private readonly TextBlock _title = new();
     private readonly TextBlock _artist = new();
-    private readonly Border _progressFill = new();
     private readonly Border _progressTrack = new();
-    private readonly Button _play, _prev, _next, _mute;
+    private readonly Border _progressFill = new();
+    private readonly TextBlock _elapsed = new();
+    private readonly TextBlock _total = new();
+    private readonly Border _play, _prev, _next, _mute;
+    private readonly Path _playIcon = new();
+    private readonly TextBlock _muteGlyph = new();
     private readonly Slider _volume = new();
     private readonly Rectangle[] _eq = new Rectangle[4];
+
+    // Theme (animated when the album changes).
+    private Color _accent = AlbumColors.Fallback;
+    private readonly SolidColorBrush _accentBrush = new(AlbumColors.Fallback);
+    private readonly GradientStop _tintA = new(), _tintB = new(), _rimBottom = new(), _neckTop = new(), _neckBottom = new();
+    private readonly GradientStop _artPhA = new(), _artPhB = new(), _fillA = new();
+    private readonly DropShadowEffect _nubGlow = new() { BlurRadius = 16, ShadowDepth = 0, Opacity = 0.95, Color = AlbumColors.Fallback };
 
     private State _state = State.Hidden;
     private bool _detached;
     private bool _dragging, _pressed, _syncingVolume;
-    private Point _pressCursor;           // physical px
-    private Point _pressWindow;           // physical px
-    private Point _pressOffset;           // DIP (tx, ty at press)
-    private Point _baseScreen;            // physical px: where the neck is rooted on the taskbar
+    private Point _pressCursor, _pressWindow, _pressOffset, _baseScreen;
     private double _winX, _winY, _scale = 1;
     private IntPtr _hwnd;
     private TimeSpan _lastRender;
     private bool _animating;
     private readonly DispatcherTimer _collapseTimer = new();
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private int _collapseStep;
-    private string _trackKey = "";
+    private string _trackKey = "\0";
     private DateTime _lastPlaying = DateTime.MinValue;
-    private bool _wasPlaying;
+    private bool _wasPlaying, _playing;
+    private double _pos, _dur;
+    private DateTime _posStamp = DateTime.UtcNow;
+    private bool _blurOn;
+    private string _regionKey = "";
 
     public MusicIsland()
     {
@@ -105,22 +138,22 @@ internal sealed class MusicIsland : Window
         Height = CanvasH;
         Left = -32000;
         Top = -32000;
-        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+        FontFamily = Text;
         Foreground = Brushes.White;
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
 
-        _play = IconButton("", 34, 18);
-        _prev = IconButton("", 30, 14);
-        _next = IconButton("", 30, 14);
-        _mute = IconButton("", 26, 13);
-        _play.Click += (_, _) => Command("playpause");
-        _prev.Click += (_, _) => Command("previous");
-        _next.Click += (_, _) => Command("next");
-        _mute.Click += (_, _) => { AudioVolume.SetMute(!AudioVolume.GetMute()); SyncVolume(); };
+        _prev = IconButton(Geometry.Parse("M 13.5,1 L 3.5,7 L 13.5,13 Z M 0,1 H 2.6 V 13 H 0 Z"), 36, () => Command("previous"));
+        _next = IconButton(Geometry.Parse("M 0,1 L 10,7 L 0,13 Z M 10.9,1 H 13.5 V 13 H 10.9 Z"), 36, () => Command("next"));
+        _play = PlayButton();
+        _mute = GlyphButton(_muteGlyph, 28, () => { AudioVolume.SetMute(!AudioVolume.GetMute()); SyncVolume(); });
 
+        ApplyTheme(AlbumColors.Fallback, animate: false);
         BuildVisuals();
         Content = _root;
 
         _collapseTimer.Tick += (_, _) => CollapseStep();
+        _clock.Tick += (_, _) => TickProgress();
 
         _card.MouseEnter += (_, _) => { if (!_detached && !_dragging) { _collapseTimer.Stop(); SetState(State.Expanded); } };
         _card.MouseLeave += (_, _) => { if (!_detached && !_dragging) ScheduleCollapse(900); };
@@ -130,42 +163,47 @@ internal sealed class MusicIsland : Window
         _card.LostMouseCapture += (_, _) => { if (_pressed) EndDrag(); };
     }
 
-    // ---------------------------------------------------------------- visuals
+    // ================================================================ visuals
 
     private void BuildVisuals()
     {
         var neckBrush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        neckBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xD8, 0x3A, 0x3C, 0x4A), 0));
-        neckBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xA0, 0x52, 0x56, 0x68), 0.6));
-        neckBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x70, 0x9C, 0xC3, 0xFF), 1));
+        neckBrush.GradientStops.Add(_neckTop);
+        neckBrush.GradientStops.Add(_neckBottom);
         _neckPath.Fill = neckBrush;
-        _neckPath.IsHitTestVisible = false;
         _root.Children.Add(_neckPath);
 
         _card.RenderTransform = _cardScale;
         _card.Clip = _clip;
-        // Glass body: dark base + white gradient + blurred album art tint.
-        var body = new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(0xA8, 0x16, 0x18, 0x22)),
-        };
-        _card.Children.Add(body);
+        _card.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)); // hit area for the thin nub
 
-        _artBlur.Effect = new BlurEffect { Radius = 34, KernelType = KernelType.Gaussian };
-        _artBlur.Margin = new Thickness(-40);
+        // 1. A whisper of dark for legibility on bright backdrops.
+        _card.Children.Add(new Rectangle { Fill = new SolidColorBrush(Color.FromArgb(0x30, 0x08, 0x0A, 0x10)) });
+
+        // 2. Album-coloured tint: light accent top-left, deep accent bottom-right.
+        var tint = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        tint.GradientStops.Add(_tintA);
+        tint.GradientStops.Add(_tintB);
+        _card.Children.Add(new Rectangle { Fill = tint });
+
+        // 3. Blurred album art for texture.
+        _artBlur.Effect = new BlurEffect { Radius = 40, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
+        _artBlur.Margin = new Thickness(-50);
         _card.Children.Add(_artBlur);
 
+        // 4. Liquid sheen: a bright cap on the top third.
         var sheen = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x48, 255, 255, 255), 0));
-        sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x10, 255, 255, 255), 0.4));
-        sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x06, 255, 255, 255), 0.7));
-        sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x18, 255, 255, 255), 1));
+        sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x3C, 255, 255, 255), 0));
+        sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x12, 255, 255, 255), 0.32));
+        sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 0.55));
+        sheen.GradientStops.Add(new GradientStop(Color.FromArgb(0x0C, 255, 255, 255), 1));
         _card.Children.Add(new Rectangle { Fill = sheen, IsHitTestVisible = false });
 
-        _spec.RadiusX = 0.45;
-        _spec.RadiusY = 0.9;
-        _spec.Center = _spec.GradientOrigin = new Point(0.5, -0.2);
-        _spec.GradientStops.Add(new GradientStop(Color.FromArgb(0x38, 255, 255, 255), 0));
+        // 5. Pointer-following specular light.
+        _spec.RadiusX = 0.42;
+        _spec.RadiusY = 0.95;
+        _spec.Center = _spec.GradientOrigin = new Point(0.5, -0.3);
+        _spec.GradientStops.Add(new GradientStop(Color.FromArgb(0x30, 255, 255, 255), 0));
         _spec.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 1));
         _card.Children.Add(new Rectangle { Fill = _spec, IsHitTestVisible = false });
 
@@ -174,48 +212,80 @@ internal sealed class MusicIsland : Window
         _card.Children.Add(_compact);
         _card.Children.Add(_expanded);
 
-        // Specular rim on top of everything.
+        // 6. Refraction rim: white on top, album colour underneath, plus an inner hairline.
         var rim = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
-        rim.GradientStops.Add(new GradientStop(Color.FromArgb(0xC0, 255, 255, 255), 0));
-        rim.GradientStops.Add(new GradientStop(Color.FromArgb(0x20, 255, 255, 255), 0.5));
-        rim.GradientStops.Add(new GradientStop(Color.FromArgb(0x50, 255, 255, 255), 1));
-        _rim = new Border { BorderBrush = rim, BorderThickness = new Thickness(1), IsHitTestVisible = false };
+        rim.GradientStops.Add(new GradientStop(Color.FromArgb(0xD8, 255, 255, 255), 0));
+        rim.GradientStops.Add(new GradientStop(Color.FromArgb(0x26, 255, 255, 255), 0.38));
+        rim.GradientStops.Add(new GradientStop(Color.FromArgb(0x10, 255, 255, 255), 0.62));
+        rim.GradientStops.Add(_rimBottom);
+        _rim.BorderBrush = rim;
+        _rim.BorderThickness = new Thickness(1.2);
         _card.Children.Add(_rim);
 
-        // Hit area so the thin nub is easy to hover. Alpha 1 counts as a hit.
-        _card.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+        var inner = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        inner.GradientStops.Add(new GradientStop(Color.FromArgb(0x38, 255, 255, 255), 0));
+        inner.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 0.25));
+        _innerRim.BorderBrush = inner;
+        _innerRim.BorderThickness = new Thickness(1);
+        _card.Children.Add(_innerRim);
+
         _root.Children.Add(_card);
     }
 
-    private Border _rim = null!;
+    private void ArtPlaceholder(Border border, double size, double radius)
+    {
+        var ph = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+        ph.GradientStops.Add(_artPhA);
+        ph.GradientStops.Add(_artPhB);
+        border.Width = size;
+        border.Height = size;
+        border.CornerRadius = new CornerRadius(radius);
+        border.Background = ph;
+        border.Tag = ph;
+        border.BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
+        border.BorderThickness = new Thickness(0.8);
+        border.Child = new TextBlock
+        {
+            Text = "\uE8D6",
+            FontFamily = Icons,
+            FontSize = size * 0.36,
+            Foreground = new SolidColorBrush(Color.FromArgb(0xD0, 255, 255, 255)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+    }
 
     private void BuildCompact()
     {
-        _compact.Margin = new Thickness(7, 6, 12, 6);
+        _compact.Margin = new Thickness(8, 8, 16, 8);
+        _compact.RenderTransform = _compactShift;
         _compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _compact.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _compactArt.Width = _compactArt.Height = 30;
-        _compactArt.CornerRadius = new CornerRadius(9);
-        _compactArt.Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
+        ArtPlaceholder(_compactArt, 34, 12);
         _compact.Children.Add(_compactArt);
 
-        _compactTitle.FontSize = 13;
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(11, 0, 12, 0) };
+        _compactTitle.FontFamily = Display;
+        _compactTitle.FontSize = 13.5;
         _compactTitle.FontWeight = FontWeights.SemiBold;
-        _compactTitle.VerticalAlignment = VerticalAlignment.Center;
-        _compactTitle.Margin = new Thickness(10, 0, 10, 0);
         _compactTitle.TextTrimming = TextTrimming.CharacterEllipsis;
-        Grid.SetColumn(_compactTitle, 1);
-        _compact.Children.Add(_compactTitle);
+        _compactArtist.FontSize = 11.5;
+        _compactArtist.Foreground = new SolidColorBrush(Color.FromArgb(0xB0, 255, 255, 255));
+        _compactArtist.TextTrimming = TextTrimming.CharacterEllipsis;
+        text.Children.Add(_compactTitle);
+        text.Children.Add(_compactArtist);
+        Grid.SetColumn(text, 1);
+        _compact.Children.Add(text);
 
-        var eq = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Height = 16 };
+        var eq = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Height = 18 };
         for (int i = 0; i < _eq.Length; i++)
         {
             _eq[i] = new Rectangle
             {
-                Width = 3, Height = 16, RadiusX = 1.5, RadiusY = 1.5, Margin = new Thickness(1.5, 0, 1.5, 0),
-                Fill = new LinearGradientBrush(Color.FromRgb(0x9C, 0xC3, 0xFF), Color.FromRgb(0xC3, 0x9C, 0xFF), 90),
+                Width = 3.2, Height = 18, RadiusX = 1.6, RadiusY = 1.6, Margin = new Thickness(1.4, 0, 1.4, 0),
+                Fill = _accentBrush,
                 RenderTransformOrigin = new Point(0.5, 1), RenderTransform = new ScaleTransform(1, 0.3),
             };
             eq.Children.Add(_eq[i]);
@@ -226,127 +296,206 @@ internal sealed class MusicIsland : Window
 
     private void BuildExpanded()
     {
-        _expanded.Margin = new Thickness(14);
-        _expanded.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100) });
+        _expanded.Margin = new Thickness(16);
+        _expanded.RenderTransform = _expandedShift;
+        _expanded.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
         _expanded.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        _expandedArt.Width = _expandedArt.Height = 100;
-        _expandedArt.CornerRadius = new CornerRadius(16);
-        _expandedArt.Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
-        _expandedArt.VerticalAlignment = VerticalAlignment.Top;
-        _expandedArt.Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 3, Opacity = 0.4 };
+        ArtPlaceholder(_expandedArt, 112, 20);
+        _expandedArt.VerticalAlignment = VerticalAlignment.Center;
+        _expandedArt.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 5, Opacity = 0.45, Direction = 270 };
         _expanded.Children.Add(_expandedArt);
 
-        var right = new StackPanel { Margin = new Thickness(14, 0, 0, 0) };
+        var right = new Grid { Margin = new Thickness(16, 0, 0, 0) };
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetColumn(right, 1);
         _expanded.Children.Add(right);
 
-        _title.FontSize = 15;
+        _title.FontFamily = Display;
+        _title.FontSize = 17;
         _title.FontWeight = FontWeights.SemiBold;
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
         right.Children.Add(_title);
 
-        _artist.FontSize = 12;
+        _artist.FontSize = 12.5;
         _artist.Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 255, 255, 255));
         _artist.TextTrimming = TextTrimming.CharacterEllipsis;
-        _artist.Margin = new Thickness(0, 1, 0, 8);
+        _artist.Margin = new Thickness(0, 1, 0, 0);
+        Grid.SetRow(_artist, 1);
         right.Children.Add(_artist);
 
-        _progressTrack.Height = 3;
-        _progressTrack.CornerRadius = new CornerRadius(1.5);
+        // Progress with elapsed / total.
+        var progress = new StackPanel();
+        _progressTrack.Height = 4;
+        _progressTrack.CornerRadius = new CornerRadius(2);
         _progressTrack.Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
+        var fill = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+        fill.GradientStops.Add(_fillA);
+        fill.GradientStops.Add(new GradientStop(Colors.White, 1));
+        _progressFill.Background = fill;
+        _progressFill.CornerRadius = new CornerRadius(2);
         _progressFill.HorizontalAlignment = HorizontalAlignment.Left;
-        _progressFill.CornerRadius = new CornerRadius(1.5);
-        _progressFill.Background = Brushes.White;
         _progressFill.Width = 0;
         _progressTrack.Child = _progressFill;
-        _progressTrack.SizeChanged += (_, e) =>
+        _progressTrack.SizeChanged += (_, _) => TickProgress();
+        progress.Children.Add(_progressTrack);
+
+        var times = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+        foreach (var t in new[] { _elapsed, _total })
         {
-            _progressFill.BeginAnimation(WidthProperty, null);
-            _progressFill.Width = e.NewSize.Width * _progress;
-        };
-        right.Children.Add(_progressTrack);
+            t.FontSize = 10.5;
+            t.Foreground = new SolidColorBrush(Color.FromArgb(0x90, 255, 255, 255));
+            System.Windows.Documents.Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
+        }
+        DockPanel.SetDock(_total, Dock.Right);
+        times.Children.Add(_total);
+        times.Children.Add(_elapsed);
+        progress.Children.Add(times);
+        Grid.SetRow(progress, 3);
+        right.Children.Add(progress);
 
-        var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-6, 6, 0, 2) };
-        controls.Children.Add(_prev);
-        controls.Children.Add(_play);
-        controls.Children.Add(_next);
-        right.Children.Add(controls);
+        // Transport on the left, volume on the right.
+        var bottom = new Grid { Margin = new Thickness(-6, 4, 0, 0) };
+        bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bottom.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var transport = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        transport.Children.Add(_prev);
+        transport.Children.Add(_play);
+        transport.Children.Add(_next);
+        bottom.Children.Add(transport);
 
-        var volumeRow = new DockPanel { LastChildFill = true, Margin = new Thickness(-4, 0, 0, 0) };
+        var volume = new DockPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(_mute, Dock.Left);
-        volumeRow.Children.Add(_mute);
+        volume.Children.Add(_mute);
         _volume.Minimum = 0;
         _volume.Maximum = 100;
+        _volume.Foreground = _accentBrush;
+        _volume.Margin = new Thickness(2, 0, 0, 0);
         _volume.VerticalAlignment = VerticalAlignment.Center;
-        _volume.Margin = new Thickness(4, 0, 2, 0);
         _volume.Template = SliderTemplate();
         _volume.IsMoveToPointEnabled = true;
+        _volume.Tag = "interactive";
         _volume.ValueChanged += (_, e) =>
         {
             if (_syncingVolume) return;
             AudioVolume.Set((float)(e.NewValue / 100));
             UpdateMuteGlyph();
         };
-        volumeRow.Children.Add(_volume);
-        right.Children.Add(volumeRow);
+        volume.Children.Add(_volume);
+        Grid.SetColumn(volume, 1);
+        bottom.Children.Add(volume);
+        Grid.SetRow(bottom, 4);
+        right.Children.Add(bottom);
     }
 
-    private static Button IconButton(string glyph, double size, double fontSize)
-    {
-        var template = new ControlTemplate(typeof(Button));
-        var border = new FrameworkElementFactory(typeof(Border), "b");
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(size / 2));
-        border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-        border.SetValue(UIElement.RenderTransformOriginProperty, new Point(0.5, 0.5));
-        border.SetValue(UIElement.RenderTransformProperty, new ScaleTransform(1, 1));
-        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-        presenter.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        presenter.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
-        border.AppendChild(presenter);
-        template.VisualTree = border;
-        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255)), "b"));
-        var press = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
-        press.Setters.Add(new Setter(UIElement.RenderTransformProperty, new ScaleTransform(0.9, 0.9), "b"));
-        var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-        disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.35));
-        template.Triggers.Add(hover);
-        template.Triggers.Add(press);
-        template.Triggers.Add(disabled);
+    // ---------------------------------------------------------------- buttons
 
-        return new Button
+    /// <summary>Pressable element with spring-ish hover lift and press squash (ease-out, &lt;160ms).</summary>
+    private static Border Pressable(UIElement content, double size, Brush hoverBg, Brush restBg, Action onClick, double hoverScale = 1.0)
+    {
+        var scale = new ScaleTransform(1, 1);
+        var b = new Border
         {
-            Template = template,
             Width = size,
             Height = size,
-            Content = new TextBlock { Text = glyph, FontFamily = Icons, FontSize = fontSize, Foreground = Brushes.White },
+            CornerRadius = new CornerRadius(size / 2),
+            Background = restBg,
+            Child = content,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = scale,
             Cursor = Cursors.Hand,
-            Focusable = false,
+            Tag = "interactive",
+            Margin = new Thickness(1, 0, 1, 0),
         };
+        void To(double s, int ms)
+        {
+            var a = new DoubleAnimation(s, TimeSpan.FromMilliseconds(ms)) { EasingFunction = EaseOut };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+        }
+        bool down = false;
+        b.MouseEnter += (_, _) => { if (b.IsEnabled) { b.Background = hoverBg; To(hoverScale, 160); } };
+        b.MouseLeave += (_, _) => { b.Background = restBg; down = false; To(1, 200); };
+        b.MouseLeftButtonDown += (_, e) => { if (!b.IsEnabled) return; down = true; To(0.9, 100); e.Handled = true; };
+        b.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!down) return;
+            down = false;
+            To(hoverScale, 180);
+            onClick();
+            e.Handled = true;
+        };
+        b.IsEnabledChanged += (_, _) => b.Opacity = b.IsEnabled ? 1 : 0.35;
+        return b;
+    }
+
+    private static Border IconButton(Geometry icon, double size, Action onClick)
+    {
+        var path = new Path
+        {
+            Data = icon,
+            Fill = Brushes.White,
+            Stroke = Brushes.White,
+            StrokeThickness = 1.4,
+            StrokeLineJoin = PenLineJoin.Round,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        return Pressable(path, size, new SolidColorBrush(Color.FromArgb(0x24, 255, 255, 255)), Brushes.Transparent, onClick);
+    }
+
+    private static Border GlyphButton(TextBlock glyph, double size, Action onClick)
+    {
+        glyph.FontFamily = Icons;
+        glyph.FontSize = 14;
+        glyph.Foreground = Brushes.White;
+        glyph.HorizontalAlignment = HorizontalAlignment.Center;
+        glyph.VerticalAlignment = VerticalAlignment.Center;
+        return Pressable(glyph, size, new SolidColorBrush(Color.FromArgb(0x24, 255, 255, 255)), Brushes.Transparent, onClick);
+    }
+
+    private Border PlayButton()
+    {
+        _playIcon.Fill = new SolidColorBrush(Color.FromRgb(0x12, 0x14, 0x1C));
+        _playIcon.Stroke = _playIcon.Fill;
+        _playIcon.StrokeThickness = 1.6;
+        _playIcon.StrokeLineJoin = PenLineJoin.Round;
+        _playIcon.HorizontalAlignment = HorizontalAlignment.Center;
+        _playIcon.VerticalAlignment = VerticalAlignment.Center;
+        SetPlayGlyph(false);
+        var white = new SolidColorBrush(Color.FromArgb(0xF4, 255, 255, 255));
+        var b = Pressable(_playIcon, 42, Brushes.White, white, () => Command("playpause"), hoverScale: 1.06);
+        b.Margin = new Thickness(4, 0, 4, 0);
+        b.Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Opacity = 0.35, Direction = 270 };
+        return b;
+    }
+
+    private void SetPlayGlyph(bool playing)
+    {
+        _playIcon.Data = Geometry.Parse(playing
+            ? "M 0,0 H 4.2 V 15 H 0 Z M 8.6,0 H 12.8 V 15 H 8.6 Z"
+            : "M 1.5,0 L 14,7.5 L 1.5,15 Z");
+        _playIcon.Margin = new Thickness(playing ? 0 : 3, 0, 0, 0); // optical centring of the triangle
     }
 
     private static ControlTemplate SliderTemplate()
     {
-        // Thin liquid track with a filled part and a glassy round thumb.
         const string xaml = @"
 <ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
                  xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Slider'>
-  <Grid Height='20' Background='#01000000'>
-    <Border Height='4' CornerRadius='2' Background='#33FFFFFF' VerticalAlignment='Center'/>
+  <Grid Height='22' Background='#01000000'>
+    <Border Height='4' CornerRadius='2' Background='#30FFFFFF' VerticalAlignment='Center'/>
     <Track x:Name='PART_Track' VerticalAlignment='Center'>
       <Track.DecreaseRepeatButton>
         <RepeatButton Command='Slider.DecreaseLarge' Focusable='False'>
           <RepeatButton.Template>
             <ControlTemplate TargetType='RepeatButton'>
-              <Border Height='4' CornerRadius='2'>
-                <Border.Background>
-                  <LinearGradientBrush StartPoint='0,0' EndPoint='1,0'>
-                    <GradientStop Color='#9CC3FF' Offset='0'/>
-                    <GradientStop Color='#FFFFFF' Offset='1'/>
-                  </LinearGradientBrush>
-                </Border.Background>
-              </Border>
+              <Border Height='4' CornerRadius='2'
+                      Background='{Binding Foreground, RelativeSource={RelativeSource AncestorType=Slider}}'/>
             </ControlTemplate>
           </RepeatButton.Template>
         </RepeatButton>
@@ -362,13 +511,19 @@ internal sealed class MusicIsland : Window
         <Thumb Focusable='False'>
           <Thumb.Template>
             <ControlTemplate TargetType='Thumb'>
-              <Ellipse x:Name='e' Width='14' Height='14' Fill='#F2FFFFFF' Stroke='#80FFFFFF' StrokeThickness='1'>
-                <Ellipse.Effect><DropShadowEffect BlurRadius='6' ShadowDepth='1' Opacity='0.4'/></Ellipse.Effect>
-              </Ellipse>
+              <Grid Width='20' Height='20' Background='Transparent'>
+                <Ellipse x:Name='e' Width='13' Height='13' Fill='White'>
+                  <Ellipse.Effect><DropShadowEffect BlurRadius='6' ShadowDepth='1' Opacity='0.45' Direction='270'/></Ellipse.Effect>
+                </Ellipse>
+              </Grid>
               <ControlTemplate.Triggers>
+                <Trigger Property='IsMouseOver' Value='True'>
+                  <Setter TargetName='e' Property='Width' Value='15'/>
+                  <Setter TargetName='e' Property='Height' Value='15'/>
+                </Trigger>
                 <Trigger Property='IsDragging' Value='True'>
-                  <Setter TargetName='e' Property='Width' Value='18'/>
-                  <Setter TargetName='e' Property='Height' Value='18'/>
+                  <Setter TargetName='e' Property='Width' Value='17'/>
+                  <Setter TargetName='e' Property='Height' Value='17'/>
                 </Trigger>
               </ControlTemplate.Triggers>
             </ControlTemplate>
@@ -381,6 +536,40 @@ internal sealed class MusicIsland : Window
         return (ControlTemplate)System.Windows.Markup.XamlReader.Parse(xaml);
     }
 
+    // ---------------------------------------------------------------- theme
+
+    private void ApplyTheme(Color accent, bool animate)
+    {
+        _accent = accent;
+        var deep = AlbumColors.Deep(accent);
+        void Set(GradientStop stop, Color c, double offset)
+        {
+            stop.Offset = offset;
+            if (animate) stop.BeginAnimation(GradientStop.ColorProperty, new ColorAnimation(c, TimeSpan.FromMilliseconds(600)) { EasingFunction = EaseOut });
+            else stop.Color = c;
+        }
+        Set(_tintA, AlbumColors.WithAlpha(accent, 0x40), 0);
+        Set(_tintB, AlbumColors.WithAlpha(deep, 0xB4), 1);
+        Set(_rimBottom, AlbumColors.WithAlpha(accent, 0xB8), 1);
+        Set(_neckTop, AlbumColors.WithAlpha(deep, 0xC8), 0);
+        Set(_neckBottom, AlbumColors.WithAlpha(accent, 0x90), 1);
+        Set(_artPhA, AlbumColors.WithAlpha(accent, 0xE0), 0);
+        Set(_artPhB, AlbumColors.WithAlpha(deep, 0xF0), 1);
+        Set(_fillA, accent, 0);
+        if (animate)
+        {
+            _accentBrush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(accent, TimeSpan.FromMilliseconds(600)) { EasingFunction = EaseOut });
+            _nubGlow.BeginAnimation(DropShadowEffect.ColorProperty, new ColorAnimation(accent, TimeSpan.FromMilliseconds(600)));
+        }
+        else
+        {
+            _accentBrush.Color = accent;
+            _nubGlow.Color = accent;
+        }
+    }
+
+    // ---------------------------------------------------------------- native
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
@@ -389,7 +578,45 @@ internal sealed class MusicIsland : Window
         Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE));
     }
 
-    // ---------------------------------------------------------------- data
+    private void SetBlur(bool on)
+    {
+        if (on == _blurOn || _hwnd == IntPtr.Zero) return;
+        _blurOn = on;
+        TaskbarEngine.Send(_hwnd, new Native.AccentPolicy
+        {
+            AccentState = on ? Native.AccentState.BlurBehind : Native.AccentState.Disabled,
+        });
+        if (!on)
+        {
+            Native.SetWindowRgn(_hwnd, IntPtr.Zero, true);
+            _regionKey = "";
+        }
+    }
+
+    /// <summary>Clip the window (and so the DWM blur) to the island + neck, in physical px.</summary>
+    private void UpdateRegion(Rect card, double radius, IReadOnlyList<Point>? neck)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        double s = _scale;
+        string key = $"{card.X:0.0},{card.Y:0.0},{card.Width:0.0},{card.Height:0.0},{radius:0.0},{neck?.Count ?? 0},{(neck != null && neck.Count > 0 ? neck[neck.Count / 2].ToString() : "")}";
+        if (key == _regionKey) return;
+        _regionKey = key;
+
+        int d = (int)Math.Round(radius * 2 * s);
+        IntPtr region = Native.CreateRoundRectRgn(
+            (int)Math.Round(card.Left * s), (int)Math.Round(card.Top * s),
+            (int)Math.Round(card.Right * s) + 1, (int)Math.Round(card.Bottom * s) + 1, d, d);
+        if (neck != null && neck.Count > 2)
+        {
+            var pts = neck.Select(p => new Native.POINT((int)Math.Round(p.X * s), (int)Math.Round(p.Y * s))).ToArray();
+            var poly = Native.CreatePolygonRgn(pts, pts.Length, 2 /* WINDING */);
+            Native.CombineRgn(region, region, poly, Native.RGN_OR);
+            Native.DeleteObject(poly);
+        }
+        if (Native.SetWindowRgn(_hwnd, region, true) == 0) Native.DeleteObject(region);
+    }
+
+    // ================================================================ data
 
     public void Update(MediaInfo m)
     {
@@ -402,16 +629,23 @@ internal sealed class MusicIsland : Window
         {
             if (_state != State.Hidden) SetState(State.Hidden);
             _wasPlaying = false;
+            _clock.Stop();
             return;
         }
 
         _title.Text = string.IsNullOrEmpty(m.Title) ? "Unknown title" : m.Title;
         _compactTitle.Text = _title.Text;
-        _artist.Text = string.Join(" — ", new[] { m.Artist, m.Album }.Where(s => !string.IsNullOrEmpty(s)));
-        ((TextBlock)_play.Content).Text = m.Playing ? "" : "";
+        _artist.Text = string.Join(" · ", new[] { m.Artist, m.Album }.Where(s => !string.IsNullOrEmpty(s)));
+        _compactArtist.Text = string.IsNullOrEmpty(m.Artist) ? m.Album : m.Artist;
+        SetPlayGlyph(m.Playing);
         _next.IsEnabled = m.CanNext;
         _prev.IsEnabled = m.CanPrevious;
-        SetProgress(m.Duration > 0 ? m.Position / m.Duration : 0);
+        _pos = m.Position;
+        _dur = m.Duration;
+        _posStamp = now;
+        _playing = m.Playing;
+        TickProgress();
+        if (m.Playing) _clock.Start(); else _clock.Stop();
         SetEqualizer(m.Playing);
         if (!_volume.IsMouseCaptureWithin) SyncVolume();
 
@@ -419,13 +653,10 @@ internal sealed class MusicIsland : Window
         {
             _trackKey = m.TrackKey;
             SetArt(m.Thumbnail);
-            if (_state == State.Nub) Pop(); // new song: swell up for a moment
+            if (_state == State.Nub) Pop();
         }
 
-        if (_state == State.Hidden || (!_wasPlaying && m.Playing && _state == State.Nub))
-        {
-            Appear();
-        }
+        if (_state == State.Hidden || (!_wasPlaying && m.Playing && _state == State.Nub)) Appear();
         _wasPlaying = m.Playing;
 
         if (!_detached && !_dragging) PlaceDocked();
@@ -433,7 +664,7 @@ internal sealed class MusicIsland : Window
 
     private void SetArt(byte[]? bytes)
     {
-        ImageSource? img = null;
+        BitmapSource? img = null;
         if (bytes != null)
         {
             try
@@ -441,7 +672,7 @@ internal sealed class MusicIsland : Window
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 220;
+                bmp.DecodePixelWidth = 240;
                 bmp.StreamSource = new MemoryStream(bytes);
                 bmp.EndInit();
                 bmp.Freeze();
@@ -449,19 +680,38 @@ internal sealed class MusicIsland : Window
             }
             catch { }
         }
-        var brush = img == null ? (Brush)new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)) : new ImageBrush(img) { Stretch = Stretch.UniformToFill };
-        _compactArt.Background = brush;
-        _expandedArt.Background = brush;
+
+        foreach (var art in new[] { _compactArt, _expandedArt })
+        {
+            if (img != null)
+            {
+                art.Background = new ImageBrush(img) { Stretch = Stretch.UniformToFill };
+                if (art.Child != null) art.Child.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                art.Background = (Brush)art.Tag;
+                if (art.Child != null) art.Child.Visibility = Visibility.Visible;
+            }
+        }
         _artBlur.Source = img;
+        ApplyTheme(AlbumColors.Vibrant(img), animate: IsVisible);
     }
 
-    private double _progress;
-
-    private void SetProgress(double fraction)
+    private void TickProgress()
     {
-        _progress = Math.Clamp(fraction, 0, 1);
-        double width = Math.Max(0, _progressTrack.ActualWidth) * _progress;
-        _progressFill.BeginAnimation(WidthProperty, new DoubleAnimation(width, TimeSpan.FromSeconds(1.4)));
+        double pos = _pos + (_playing ? (DateTime.UtcNow - _posStamp).TotalSeconds : 0);
+        if (_dur > 0) pos = Math.Min(pos, _dur);
+        double fraction = _dur > 0 ? pos / _dur : 0;
+        _progressFill.Width = Math.Max(0, _progressTrack.ActualWidth * fraction);
+        _elapsed.Text = Fmt(pos);
+        _total.Text = _dur > 0 ? Fmt(_dur) : "";
+    }
+
+    private static string Fmt(double s)
+    {
+        int t = (int)Math.Max(0, s);
+        return t >= 3600 ? $"{t / 3600}:{t / 60 % 60:00}:{t % 60:00}" : $"{t / 60}:{t % 60:00}";
     }
 
     private void SetEqualizer(bool playing)
@@ -473,7 +723,7 @@ internal sealed class MusicIsland : Window
             if (playing)
             {
                 if (scale.HasAnimatedProperties) continue;
-                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.25, 1, TimeSpan.FromSeconds(durations[i]))
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.22, 1, TimeSpan.FromSeconds(durations[i]))
                 {
                     AutoReverse = true,
                     RepeatBehavior = RepeatBehavior.Forever,
@@ -483,8 +733,24 @@ internal sealed class MusicIsland : Window
             else
             {
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                scale.ScaleY = 0.3;
+                scale.ScaleY = 0.25;
             }
+        }
+
+        // The nub breathes while music plays.
+        if (playing && !_nubGlow.HasAnimatedProperties)
+        {
+            _nubGlow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(0.45, 1, TimeSpan.FromSeconds(1.6))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut },
+            });
+        }
+        else if (!playing)
+        {
+            _nubGlow.BeginAnimation(DropShadowEffect.OpacityProperty, null);
+            _nubGlow.Opacity = 0.5;
         }
     }
 
@@ -501,21 +767,22 @@ internal sealed class MusicIsland : Window
     private void UpdateMuteGlyph()
     {
         bool muted = AudioVolume.GetMute() || _volume.Value <= 0;
-        ((TextBlock)_mute.Content).Text = muted ? "" : _volume.Value < 34 ? "" : _volume.Value < 67 ? "" : "";
+        _muteGlyph.Text = muted ? "" : _volume.Value < 34 ? "" : _volume.Value < 67 ? "" : "";
     }
 
     private void Command(string action)
     {
+        if (action == "playpause") SetPlayGlyph(!_playing); // optimistic: feels instant
         _ = App.Media.CommandAsync(action).ContinueWith(_ => Dispatcher.InvokeAsync(App.PushMediaSoon));
     }
 
-    // ---------------------------------------------------------------- states
+    // ================================================================ states
 
     private void Appear()
     {
         if (!IsVisible)
         {
-            _w.Snap(20); _h.Snap(4); _r.Snap(2); _gap.Snap(0); _alpha.Snap(0); _neck.Snap(0);
+            _w.Snap(24); _h.Snap(4); _r.Snap(2); _gap.Snap(0); _alpha.Snap(0); _neck.Snap(0);
             _tx.Snap(0); _ty.Snap(0);
             PlaceDocked();
             Show();
@@ -523,13 +790,11 @@ internal sealed class MusicIsland : Window
         Pop();
     }
 
-    /// <summary>Swell to the pill for a few seconds, then sink back to the nub.</summary>
     private void Pop()
     {
-        if (_detached) { SetState(State.Expanded); return; }
-        if (_card.IsMouseOver) { SetState(State.Expanded); return; }
+        if (_detached || _card.IsMouseOver) { SetState(State.Expanded); return; }
         SetState(State.Compact);
-        _sy.V += 2.5; // a little jiggle
+        _sy.V += 2.5;
         _collapseStep = 1;
         _collapseTimer.Interval = TimeSpan.FromSeconds(4);
         _collapseTimer.Start();
@@ -566,20 +831,20 @@ internal sealed class MusicIsland : Window
         switch (state)
         {
             case State.Hidden:
-                _w.Target = 20; _h.Target = 4; _r.Target = 2; _gap.Target = 0; _alpha.Target = 0; _neck.Target = 0;
+                _w.Target = 24; _h.Target = 4; _r.Target = 2; _gap.Target = 0; _alpha.Target = 0; _neck.Target = 0;
                 _compactOpacity.Target = 0; _expandedOpacity.Target = 0;
                 _detached = false;
                 break;
             case State.Nub:
-                _w.Target = 96; _h.Target = 7; _r.Target = 3.5; _gap.Target = 1; _alpha.Target = 1; _neck.Target = 0;
+                _w.Target = NubW; _h.Target = NubH; _r.Target = NubR; _gap.Target = 1; _alpha.Target = 1; _neck.Target = 0;
                 _compactOpacity.Target = 0; _expandedOpacity.Target = 0;
                 break;
             case State.Compact:
-                _w.Target = 260; _h.Target = 44; _r.Target = 22; _gap.Target = 12; _alpha.Target = 1; _neck.Target = _detached ? 0 : 1;
+                _w.Target = CmpW; _h.Target = CmpH; _r.Target = CmpR; _gap.Target = 12; _alpha.Target = 1; _neck.Target = _detached ? 0 : RestNeck;
                 _compactOpacity.Target = 1; _expandedOpacity.Target = 0;
                 break;
             case State.Expanded:
-                _w.Target = 372; _h.Target = 160; _r.Target = 28; _gap.Target = 14; _alpha.Target = 1; _neck.Target = _detached ? 0 : 1;
+                _w.Target = ExpW; _h.Target = ExpH; _r.Target = ExpR; _gap.Target = 14; _alpha.Target = 1; _neck.Target = _detached ? 0 : RestNeck;
                 _compactOpacity.Target = 0; _expandedOpacity.Target = 1;
                 SyncVolume();
                 break;
@@ -587,7 +852,7 @@ internal sealed class MusicIsland : Window
         Kick();
     }
 
-    // ---------------------------------------------------------------- placement
+    // ================================================================ placement
 
     private bool DockPosition(out double x, out double y, out double scale)
     {
@@ -604,11 +869,13 @@ internal sealed class MusicIsland : Window
     private void PlaceDocked()
     {
         if (!DockPosition(out var x, out var y, out var scale)) return;
+        if (Math.Abs(scale - _scale) > 0.001) _regionKey = "";
         _scale = scale;
         _baseScreen = new Point(x + CanvasW / 2 * scale, y + CanvasH * scale);
         MoveWindow(x, y);
-        bool fullscreen = TaskbarEngine.FullscreenMonitor() != IntPtr.Zero &&
-                          TaskbarEngine.FullscreenMonitor() == Native.MonitorFromWindow(Native.FindWindow("Shell_TrayWnd", null), Native.MONITOR_DEFAULTTONEAREST);
+        var tray = Native.FindWindow("Shell_TrayWnd", null);
+        var fs = TaskbarEngine.FullscreenMonitor();
+        bool fullscreen = fs != IntPtr.Zero && fs == Native.MonitorFromWindow(tray, Native.MONITOR_DEFAULTTONEAREST);
         Visibility = fullscreen ? Visibility.Hidden : Visibility.Visible;
     }
 
@@ -621,14 +888,14 @@ internal sealed class MusicIsland : Window
             (int)Math.Round(CanvasW * _scale), (int)Math.Round(CanvasH * _scale), Native.SWP_NOACTIVATE);
     }
 
-    // ---------------------------------------------------------------- dragging
+    // ================================================================ dragging
 
     private static bool IsInteractive(DependencyObject? d)
     {
         while (d != null)
         {
-            if (d is ButtonBase || d is Slider || d is Thumb) return true;
-            d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+            if (d is FrameworkElement { Tag: "interactive" } || d is Thumb || d is RepeatButton) return true;
+            d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
         }
         return false;
     }
@@ -653,13 +920,9 @@ internal sealed class MusicIsland : Window
 
     private void OnCardMouseMove(object sender, MouseEventArgs e)
     {
-        // Specular highlight follows the pointer across the glass.
         var pos = e.GetPosition(_card);
         if (_card.ActualWidth > 0 && _card.ActualHeight > 0)
-        {
-            var c = new Point(pos.X / _card.ActualWidth, pos.Y / _card.ActualHeight - 0.35);
-            _spec.Center = _spec.GradientOrigin = c;
-        }
+            _spec.Center = _spec.GradientOrigin = new Point(pos.X / _card.ActualWidth, pos.Y / _card.ActualHeight - 0.4);
 
         if (!_pressed) return;
         var cursor = CursorPhysical();
@@ -669,6 +932,7 @@ internal sealed class MusicIsland : Window
             if (Math.Abs(dx) + Math.Abs(dy) < 5) return;
             _dragging = true;
             _collapseTimer.Stop();
+            if (!_detached) _neck.Target = 1;
             if (_state != State.Expanded && _state != State.Compact) SetState(State.Compact);
         }
 
@@ -685,8 +949,8 @@ internal sealed class MusicIsland : Window
         double resist = 1 / (1 + d / 260);
         _tx.Snap(rx * resist);
         _ty.Snap(Math.Min(ry * resist, 6));
-        _sx.Target = 1 - Math.Min(0.12, d / 1100);
-        _sy.Target = 1 + Math.Min(0.14, d / 900);
+        _sx.Target = 1 - Math.Min(0.1, d / 1200);
+        _sy.Target = 1 + Math.Min(0.12, d / 950);
         Kick();
 
         if (d * resist > DetachDistance * 0.62 || d > DetachDistance * 1.6) Detach(cursor);
@@ -717,30 +981,29 @@ internal sealed class MusicIsland : Window
         }
         else
         {
-            // Spring back into the taskbar with a wobble.
             _tx.Target = 0;
             _ty.Target = 0;
+            _neck.Target = RestNeck;
             if (!_card.IsMouseOver) ScheduleCollapse(900);
         }
         Kick();
     }
 
-    /// <summary>The neck snaps: the island becomes a floating mini player.</summary>
     private void Detach(Point cursor)
     {
         _detached = true;
         _collapseTimer.Stop();
-        // Move the window under the card so the card does not jump, and keep dragging the window.
         MoveWindow(_winX + _tx.X * _scale, _winY + _ty.X * _scale);
+        _regionKey = "";
         _tx.Snap(0);
         _ty.Snap(0);
         _pressWindow = new Point(_winX, _winY);
         _pressCursor = cursor;
         _neck.Target = 0;
-        _neck.V = -8; // snap back fast
+        _neck.V = -8;
         _sx.Target = 1;
         _sy.Target = 1;
-        _sx.V = 3.5;  // wobble from the release of tension
+        _sx.V = 3.5;
         _sy.V = -3.5;
         SetState(State.Expanded);
         Kick();
@@ -757,7 +1020,6 @@ internal sealed class MusicIsland : Window
     {
         if (!DockPosition(out var x, out var y, out var scale)) return;
         _detached = false;
-        // Keep the card where it is visually, then let the springs pull it home.
         _tx.Snap((_winX - x) / scale);
         _ty.Snap((_winY - y) / scale);
         _tx.Target = 0;
@@ -765,14 +1027,15 @@ internal sealed class MusicIsland : Window
         _scale = scale;
         _baseScreen = new Point(x + CanvasW / 2 * scale, y + CanvasH * scale);
         MoveWindow(x, y);
-        _neck.Target = 1;
+        _regionKey = "";
+        _neck.Target = RestNeck;
         _sy.V = 3;
         SetState(_card.IsMouseOver ? State.Expanded : State.Compact);
         if (!_card.IsMouseOver) ScheduleCollapse(1500);
         Kick();
     }
 
-    // ---------------------------------------------------------------- render loop
+    // ================================================================ render loop
 
     private void Kick()
     {
@@ -785,8 +1048,8 @@ internal sealed class MusicIsland : Window
     private void OnRendering(object? sender, EventArgs e)
     {
         var t = ((RenderingEventArgs)e).RenderingTime;
-        double dt = _lastRender == TimeSpan.Zero ? 1 / 60.0 : Math.Clamp((t - _lastRender).TotalSeconds, 0, 1 / 30.0);
         if (t == _lastRender) return;
+        double dt = _lastRender == TimeSpan.Zero ? 1 / 60.0 : Math.Clamp((t - _lastRender).TotalSeconds, 0, 1 / 30.0);
         _lastRender = t;
 
         bool moving = false;
@@ -816,87 +1079,128 @@ internal sealed class MusicIsland : Window
         _clip.Rect = new Rect(0, 0, w, h);
         _clip.RadiusX = _clip.RadiusY = r;
         _rim.CornerRadius = new CornerRadius(r);
+        _innerRim.CornerRadius = new CornerRadius(Math.Max(0, r - 1));
         _cardScale.ScaleX = _sx.X;
         _cardScale.ScaleY = _sy.X;
         _cardScale.CenterX = w / 2;
         _cardScale.CenterY = _detached ? h / 2 : h;
         _card.Opacity = Math.Clamp(_alpha.X, 0, 1);
 
-        // Nub glows like a light strip on the taskbar edge.
-        var effect = h < 12 ? _nubGlow : _cardShadow;
+        bool nub = h < 16;
+        var effect = nub ? _nubGlow : null;
         if (!ReferenceEquals(_card.Effect, effect)) _card.Effect = effect;
 
-        SetPanelOpacity(_compact, _compactOpacity.X);
-        SetPanelOpacity(_expanded, _expandedOpacity.X);
+        SetPanel(_compact, _compactShift, _compactBlur, _compactOpacity.X, 6);
+        SetPanel(_expanded, _expandedShift, _expandedBlur, _expandedOpacity.X, 12);
 
-        UpdateNeck(left, top, w, h);
+        var neck = UpdateNeck(left, top, w, h);
+
+        // Real glass: blur behind, clipped to exactly what we draw. The nub skips it so its glow can bloom.
+        bool blur = !nub && _alpha.X > 0.3;
+        SetBlur(blur);
+        if (blur)
+        {
+            double sw = w * _sx.X, sh = h * _sy.X;
+            double sl = left + w / 2 * (1 - _sx.X);
+            double st = top + (_detached ? h / 2 : h) * (1 - _sy.X);
+            UpdateRegion(new Rect(sl, st, sw, sh), r * Math.Min(_sx.X, _sy.X), neck);
+        }
     }
 
-    private readonly DropShadowEffect _cardShadow = new() { BlurRadius = 22, ShadowDepth = 4, Opacity = 0.35, Color = Colors.Black, Direction = 270 };
-    private readonly DropShadowEffect _nubGlow = new() { BlurRadius = 14, ShadowDepth = 0, Opacity = 0.9, Color = Color.FromRgb(0x9C, 0xC3, 0xFF) };
-
-    private static void SetPanelOpacity(FrameworkElement panel, double opacity)
+    /// <summary>Fade + slide + de-blur content as the shape morphs, so the swap reads as one object.</summary>
+    private static void SetPanel(FrameworkElement panel, TranslateTransform shift, BlurEffect blur, double o, double travel)
     {
-        panel.Opacity = Math.Clamp(opacity, 0, 1);
-        panel.IsHitTestVisible = opacity > 0.5;
-        panel.Visibility = opacity < 0.02 ? Visibility.Hidden : Visibility.Visible;
+        o = Math.Clamp(o, 0, 1);
+        panel.Opacity = o * o; // content trails the shape a little
+        shift.Y = (1 - o) * travel;
+        panel.IsHitTestVisible = o > 0.6;
+        panel.Visibility = o < 0.02 ? Visibility.Hidden : Visibility.Visible;
+        double radius = (1 - o) * 8;
+        if (radius > 0.3 && o > 0.02)
+        {
+            blur.Radius = radius;
+            if (!ReferenceEquals(panel.Effect, blur)) panel.Effect = blur;
+        }
+        else if (panel.Effect != null)
+        {
+            panel.Effect = null;
+        }
     }
 
-    /// <summary>Gooey hourglass between the taskbar and the card. Pinches thinner as it stretches.</summary>
-    private void UpdateNeck(double left, double top, double w, double h)
+    /// <summary>Gooey bridge between taskbar and card. Returns its outline (canvas DIPs) for the blur region.</summary>
+    private List<Point>? UpdateNeck(double left, double top, double w, double h)
     {
         double k = Math.Clamp(_neck.X, 0, 1.2);
-        if (k < 0.02 || h < 12)
+        if (k < 0.02 || h < 16)
         {
             _neckPath.Data = null;
-            return;
+            return null;
         }
 
-        // Base point on the taskbar edge, in canvas DIPs (fixed on screen even while detaching).
         double bx = (_baseScreen.X - _winX) / _scale, by = (_baseScreen.Y - _winY) / _scale;
-        // Tip: bottom centre of the card (account for its stretch scale).
-        double cx = left + w / 2, cy = top + h - Math.Min(_r.X, 10) * 0.3; // just inside the bottom edge
+        double cx = left + w / 2, cy = top + h * _sy.X + (1 - _sy.X) * 0 - Math.Min(_r.X, 10) * 0.3;
+        if (!_detached) cy = top + h - Math.Min(_r.X, 10) * 0.3;
 
-        // While retracting, the tip slides back down toward the base.
         cx = bx + (cx - bx) * Math.Min(1, k);
         cy = by + (cy - by) * Math.Min(1, k);
 
         double dist = Math.Sqrt((cx - bx) * (cx - bx) + (cy - by) * (cy - by));
-        // A thin liquid bridge: wide where it meets each surface, pinched in the middle.
-        double baseHalf = 30 * k, tipHalf = Math.Min(w * 0.14, 34) * k;
+        double baseHalf = 30 * k, tipHalf = Math.Min(w * 0.14, 36) * k;
         double pinch = Math.Max(1.2, (9 - dist * 0.07) * k);
         double mx = (bx + cx) / 2, my = (by + cy) / 2;
 
-        var fig = new PathFigure { StartPoint = new Point(bx - baseHalf, by + 2), IsClosed = true };
-        fig.Segments.Add(new QuadraticBezierSegment(new Point(mx - pinch, my), new Point(cx - tipHalf, cy), true));
-        fig.Segments.Add(new LineSegment(new Point(cx + tipHalf, cy), true));
-        fig.Segments.Add(new QuadraticBezierSegment(new Point(mx + pinch, my), new Point(bx + baseHalf, by + 2), true));
+        var a0 = new Point(bx - baseHalf, by + 2);
+        var a1 = new Point(mx - pinch, my);
+        var a2 = new Point(cx - tipHalf, cy);
+        var b0 = new Point(cx + tipHalf, cy);
+        var b1 = new Point(mx + pinch, my);
+        var b2 = new Point(bx + baseHalf, by + 2);
+
+        var fig = new PathFigure { StartPoint = a0, IsClosed = true };
+        fig.Segments.Add(new QuadraticBezierSegment(a1, a2, true));
+        fig.Segments.Add(new LineSegment(b0, true));
+        fig.Segments.Add(new QuadraticBezierSegment(b1, b2, true));
         var geo = new PathGeometry();
         geo.Figures.Add(fig);
         _neckPath.Data = geo;
         _neckPath.Opacity = Math.Clamp(_alpha.X * k, 0, 1);
+
+        // Sampled outline for the window region.
+        var pts = new List<Point>(26);
+        for (int i = 0; i <= 12; i++) pts.Add(Quad(a0, a1, a2, i / 12.0));
+        for (int i = 0; i <= 12; i++) pts.Add(Quad(b0, b1, b2, i / 12.0));
+        return pts;
     }
 
-    /// <summary>Show the island with a fake track (Settings → Preview).</summary>
+    private static Point Quad(Point p0, Point p1, Point p2, double t)
+    {
+        double u = 1 - t;
+        return new Point(u * u * p0.X + 2 * u * t * p1.X + t * t * p2.X, u * u * p0.Y + 2 * u * t * p1.Y + t * t * p2.Y);
+    }
+
+    // ================================================================ preview / debug
+
     public void Preview()
     {
-        Update(new MediaInfo(true, "Liquid Dreams", "LiquidBar", "Preview", true, true, true, 74, 212, null, null, "preview"));
+        Update(new MediaInfo(true, "Liquid Dreams", "LiquidBar", "Preview", true, true, true, 74, 212, DemoArt(), null, "preview"));
         SetState(State.Expanded);
     }
 
     /// <summary>Debug only: render poses to PNG files so the look can be checked headlessly.</summary>
-    public async System.Threading.Tasks.Task DebugSnapshotsAsync(string folder)
+    public async System.Threading.Tasks.Task DebugSnapshotsAsync(string folder, byte[]? art)
     {
         Directory.CreateDirectory(folder);
         async System.Threading.Tasks.Task Shot(string name)
         {
             await System.Threading.Tasks.Task.Delay(1600);
+            _collapseTimer.Stop();
             var bmp = new RenderTargetBitmap((int)CanvasW * 2, (int)CanvasH * 2, 192, 192, PixelFormats.Pbgra32);
             var bg = new DrawingVisual();
             using (var dc = bg.RenderOpen())
             {
-                var wall = new LinearGradientBrush(Color.FromRgb(0x3A, 0x2A, 0x6E), Color.FromRgb(0xE0, 0x6A, 0x5A), 30);
-                dc.DrawRectangle(wall, null, new Rect(0, 0, CanvasW, CanvasH));
+                // Stand-in for the blurred desktop behind the glass.
+                dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x1E, 0x2A, 0x5A), Color.FromRgb(0xC8, 0x5A, 0x7A), 25), null, new Rect(0, 0, CanvasW, CanvasH));
+                dc.DrawEllipse(new RadialGradientBrush(Color.FromArgb(0xB0, 0xFF, 0xC0, 0x60), Colors.Transparent), null, new Point(CanvasW * 0.75, CanvasH * 0.8), 180, 140);
             }
             bmp.Render(bg);
             bmp.Render(_root);
@@ -906,25 +1210,45 @@ internal sealed class MusicIsland : Window
             enc.Save(fs);
         }
 
-        Update(new MediaInfo(true, "Liquid Dreams", "LiquidBar", "Preview", true, true, true, 74, 212, null, null, "preview"));
+        Update(new MediaInfo(true, "Midnight City", "M83", "Hurry Up, We're Dreaming", true, true, true, 74, 243, art, null, "snap"));
         _collapseTimer.Stop();
         await Shot("1-compact");
         SetState(State.Nub);
         await Shot("2-nub");
-        _collapseTimer.Stop();
         SetState(State.Expanded);
         await Shot("3-expanded");
-        _collapseTimer.Stop();
-        // Mid-pull: stretched neck.
-        _tx.Snap(30); _ty.Snap(-70); _sx.Target = 0.94; _sy.Target = 1.08; Kick();
+        _tx.Snap(30); _ty.Snap(-70); _sx.Target = 0.95; _sy.Target = 1.07; Kick();
         await Shot("4-pulling");
         _tx.Target = 0; _ty.Target = 0; _sx.Target = 1; _sy.Target = 1; Kick();
+    }
+
+    /// <summary>Generated album cover for previews and debug renders.</summary>
+    public static byte[] DemoArt()
+    {
+        var v = new DrawingVisual();
+        using (var dc = v.RenderOpen())
+        {
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x2B, 0x0F, 0x4C), Color.FromRgb(0xFF, 0x4F, 0x8B), 60), null, new Rect(0, 0, 240, 240));
+            dc.DrawEllipse(new RadialGradientBrush(Color.FromRgb(0xFF, 0xB3, 0x47), Color.FromArgb(0, 0xFF, 0x6A, 0x3D)), null, new Point(150, 150), 90, 90);
+            dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(0x60, 0x10, 0x05, 0x25)), null, new Rect(0, 176, 240, 64));
+            for (int i = 0; i < 6; i++)
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(0x90, 0x1A, 0x08, 0x30)), null, new Rect(20 + i * 36, 120 - i * 9, 22, 60 + i * 9));
+        }
+        var bmp = new RenderTargetBitmap(240, 240, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(v);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using var ms = new MemoryStream();
+        enc.Save(ms);
+        return ms.ToArray();
     }
 
     public void Shutdown()
     {
         _collapseTimer.Stop();
+        _clock.Stop();
         if (_animating) CompositionTarget.Rendering -= OnRendering;
         Close();
     }
 }
+

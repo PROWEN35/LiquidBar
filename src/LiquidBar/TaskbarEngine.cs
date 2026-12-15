@@ -164,7 +164,7 @@ internal sealed class TaskbarEngine : IDisposable
         Send(hwnd, policy);
     }
 
-    private static void Send(IntPtr hwnd, Native.AccentPolicy policy)
+    internal static void Send(IntPtr hwnd, Native.AccentPolicy policy)
     {
         int size = Marshal.SizeOf<Native.AccentPolicy>();
         IntPtr ptr = Marshal.AllocHGlobal(size);
