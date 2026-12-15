@@ -6,25 +6,46 @@ using Windows.Storage.Streams;
 
 namespace LiquidBar;
 
+internal sealed record MediaInfo(
+    bool Active,
+    string Title,
+    string Artist,
+    string Album,
+    bool Playing,
+    bool CanNext,
+    bool CanPrevious,
+    double Position,
+    double Duration,
+    byte[]? Thumbnail,
+    string? ThumbnailDataUrl,
+    string TrackKey)
+{
+    public static readonly MediaInfo None = new(false, "", "", "", false, false, false, 0, 0, null, null, "");
+}
+
 /// <summary>
 /// Now-playing info and transport controls from Windows' media sessions (Spotify,
-/// browsers, Media Player…). Sent to widgets with the "media" permission.
+/// browsers, Media Player…). Used by the Music Island and by widgets with the
+/// "media" permission.
 /// </summary>
 internal sealed class MediaBridge
 {
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private string? _thumbKey;
+    private byte[]? _thumbBytes;
     private string? _thumbData;
+
+    public MediaInfo Last { get; private set; } = MediaInfo.None;
 
     private async Task<GlobalSystemMediaTransportControlsSessionManager> Manager() =>
         _manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
 
-    public async Task<string> SnapshotJsonAsync()
+    public async Task<MediaInfo> GetAsync()
     {
         try
         {
             var session = (await Manager()).GetCurrentSession();
-            if (session == null) return JsonSerializer.Serialize(new { type = "media", active = false });
+            if (session == null) return Last = MediaInfo.None;
 
             var props = await session.TryGetMediaPropertiesAsync();
             var playback = session.GetPlaybackInfo();
@@ -34,37 +55,48 @@ internal sealed class MediaBridge
             if (key != _thumbKey)
             {
                 _thumbKey = key;
-                _thumbData = await ReadThumbnail(props.Thumbnail);
+                _thumbBytes = await ReadThumbnail(props.Thumbnail);
+                _thumbData = _thumbBytes == null ? null : "data:image/png;base64," + Convert.ToBase64String(_thumbBytes);
             }
 
-            double duration = (timeline.EndTime - timeline.StartTime).TotalSeconds;
+            bool playing = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            double duration = Math.Max(0, (timeline.EndTime - timeline.StartTime).TotalSeconds);
             double position = timeline.Position.TotalSeconds;
-            if (playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
-                position += (DateTimeOffset.Now - timeline.LastUpdatedTime).TotalSeconds;
+            if (playing) position += (DateTimeOffset.Now - timeline.LastUpdatedTime).TotalSeconds;
 
-            return JsonSerializer.Serialize(new
-            {
-                type = "media",
-                active = true,
-                app = session.SourceAppUserModelId,
-                title = props.Title,
-                artist = props.Artist,
-                album = props.AlbumTitle,
-                playing = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
-                canNext = playback.Controls.IsNextEnabled,
-                canPrevious = playback.Controls.IsPreviousEnabled,
-                position = Math.Clamp(position, 0, Math.Max(duration, 0)),
-                duration = Math.Max(duration, 0),
-                thumbnail = _thumbData,
-            });
+            return Last = new MediaInfo(true, props.Title ?? "", props.Artist ?? "", props.AlbumTitle ?? "", playing,
+                playback.Controls.IsNextEnabled, playback.Controls.IsPreviousEnabled,
+                Math.Clamp(position, 0, duration), duration, _thumbBytes, _thumbData, key);
         }
         catch
         {
-            return JsonSerializer.Serialize(new { type = "media", active = false });
+            return Last = MediaInfo.None;
         }
     }
 
-    private static async Task<string?> ReadThumbnail(IRandomAccessStreamReference? reference)
+    public static string ToJson(MediaInfo m)
+    {
+        float volume = AudioVolume.Get();
+        if (!m.Active) return JsonSerializer.Serialize(new { type = "media", active = false, volume, muted = AudioVolume.GetMute() });
+        return JsonSerializer.Serialize(new
+        {
+            type = "media",
+            active = true,
+            title = m.Title,
+            artist = m.Artist,
+            album = m.Album,
+            playing = m.Playing,
+            canNext = m.CanNext,
+            canPrevious = m.CanPrevious,
+            position = m.Position,
+            duration = m.Duration,
+            thumbnail = m.ThumbnailDataUrl,
+            volume,
+            muted = AudioVolume.GetMute(),
+        });
+    }
+
+    private static async Task<byte[]?> ReadThumbnail(IRandomAccessStreamReference? reference)
     {
         if (reference == null) return null;
         try
@@ -77,8 +109,7 @@ internal sealed class MediaBridge
                 await reader.LoadAsync((uint)stream.Size);
                 reader.ReadBytes(buffer);
             }
-            var type = string.IsNullOrEmpty(stream.ContentType) ? "image/png" : stream.ContentType;
-            return $"data:{type};base64,{Convert.ToBase64String(buffer)}";
+            return buffer;
         }
         catch
         {

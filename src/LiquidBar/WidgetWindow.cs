@@ -164,7 +164,8 @@ internal sealed class WidgetWindow : Window
     openUrl(url) { wv.postMessage({ type: 'openUrl', url: String(url) }); },
     resize(width, height) { wv.postMessage({ type: 'resize', width: +width, height: +height }); },
     menu() { wv.postMessage({ type: 'menu' }); },
-    media(action) { wv.postMessage({ type: 'media', action: String(action) }); }
+    media(action) { wv.postMessage({ type: 'media', action: String(action) }); },
+    setVolume(value) { wv.postMessage({ type: 'volume', value: +value }); }
   };
   wv.addEventListener('message', e => {
     const m = e.data; if (!m || !m.type) return;
@@ -209,6 +210,10 @@ internal sealed class WidgetWindow : Window
                         _ = App.Media.CommandAsync(action.GetString())
                             .ContinueWith(_ => Dispatcher.InvokeAsync(App.PushMediaSoon));
                     }
+                    break;
+                case "volume":
+                    if (Manifest.Wants("media") && root.TryGetProperty("value", out var vol) && vol.TryGetDouble(out var level))
+                        AudioVolume.Set((float)Math.Clamp(level, 0, 1));
                     break;
                 case "openUrl":
                     if (root.TryGetProperty("url", out var u)) OpenExternal(u.GetString());

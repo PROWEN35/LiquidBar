@@ -78,6 +78,7 @@ public partial class SettingsWindow : Window
         SheenBox.IsChecked = s.Sheen;
         GlowBox.IsChecked = s.CursorGlow;
         MaxBox.IsChecked = s.SolidWhenMaximized;
+        IslandBox.IsChecked = s.MusicIsland;
         HelperBox.IsChecked = s.Win11Helper;
         HelperBox.Visibility = TapHelper.IsWindows11 ? Visibility.Visible : Visibility.Collapsed;
         StartupBox.IsChecked = StartupRegistration.IsEnabled;
@@ -191,12 +192,15 @@ public partial class SettingsWindow : Window
         s.Sheen = SheenBox.IsChecked == true;
         s.CursorGlow = GlowBox.IsChecked == true;
         s.SolidWhenMaximized = MaxBox.IsChecked == true;
+        s.MusicIsland = IslandBox.IsChecked == true;
         bool helperWas = s.Win11Helper;
         s.Win11Helper = HelperBox.IsChecked == true;
         if (s.Win11Helper && !helperWas) TapHelper.EnsureLoaded();
         App.SettingsChanged();
         UpdateHelperStatus();
     }
+
+    private void PreviewIsland_Click(object sender, RoutedEventArgs e) => App.PreviewIsland();
 
     private void Startup_Click(object sender, RoutedEventArgs e)
     {

@@ -50,6 +50,7 @@ public sealed class AppSettings
     public int FloatMargin { get; set; } = 10;   // px at 100% scale
     public int CornerRadius { get; set; } = 14;  // px at 100% scale
     public BorderStyle Border { get; set; } = BorderStyle.Off;
+    public bool MusicIsland { get; set; } = true;
     public bool Win11Helper { get; set; }
     public bool Win11HelperAsked { get; set; }
     public bool FirstRunDone { get; set; }

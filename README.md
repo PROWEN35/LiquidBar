@@ -5,6 +5,9 @@ Liquid glass taskbar and desktop widgets for Windows 10 and 11.
 - **Taskbar styles:** Liquid Glass (frosted acrylic with a specular edge, sheen and a glow that follows your cursor), Acrylic, Blur, Transparent, or Normal.
 - **Shapes** (inspired by KDE Plasma's Panel Colorizer): Full width, Floating (rounded bar lifted off the screen edges), or Islands (the taskbar split into separate rounded pills around your app buttons and tray, with see-through, click-through gaps).
 - **Animated border** (inspired by Hyprland window borders): a slowly rotating gradient outline, or a plain tint outline.
+- **Music island:** when something plays, a liquid glass pill oozes up out of the taskbar, then settles into a glowing nub. Hover it and it morphs into a full player with album art, controls and a volume slider. Drag it away and a gooey neck stretches until it snaps, leaving a floating mini player. Drop it back near the taskbar and it merges in. All motion is spring physics.
+
+  <img src="docs/images/music-island.png" width="420" alt="Music island expanded"> <img src="docs/images/music-island-pull.png" width="420" alt="Pulling the music island off the taskbar">
 - **Tint:** any color, any strength.
 - **Smart:** can go solid while a window is maximized, and the highlights hide during fullscreen apps.
 - **Widgets:** install HTML widget packs from a `.zip`. Clock, System Monitor, Weather, Sticky Note, Calendar, Now Playing (album art and media controls, like an Eww/AGS music widget) and Conky (the classic Linux text system monitor) come built in. Drag them anywhere; right-click for options.

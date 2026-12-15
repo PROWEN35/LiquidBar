@@ -207,7 +207,7 @@ internal sealed class TaskbarEngine : IDisposable
         return set;
     }
 
-    private static IntPtr FullscreenMonitor()
+    internal static IntPtr FullscreenMonitor()
     {
         var fg = Native.GetForegroundWindow();
         if (fg == IntPtr.Zero || fg == Native.GetShellWindow()) return IntPtr.Zero;

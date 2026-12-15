@@ -369,6 +369,10 @@
               <CheckBox x:Name="GlowBox" Style="{StaticResource Switch}" Click="Option_Click">
                 <StackPanel><TextBlock Text="Cursor glow"/><TextBlock Style="{StaticResource SubText}" Text="Light follows your mouse across the glass"/></StackPanel>
               </CheckBox>
+              <CheckBox x:Name="IslandBox" Style="{StaticResource Switch}" Click="Option_Click">
+                <StackPanel><TextBlock Text="Music island"/><TextBlock Style="{StaticResource SubText}" Text="Liquid glass player that rises from the taskbar when music plays. Hover for controls and volume; drag it away to pull it off as a floating player."/></StackPanel>
+              </CheckBox>
+              <Button Content="Preview music island" HorizontalAlignment="Left" Margin="0,2,0,8" Click="PreviewIsland_Click"/>
               <CheckBox x:Name="MaxBox" Style="{StaticResource Switch}" Click="Option_Click">
                 <StackPanel><TextBlock Text="Solid when a window is maximized"/><TextBlock Style="{StaticResource SubText}" Text="Go back to the normal taskbar while an app fills the screen"/></StackPanel>
               </CheckBox>

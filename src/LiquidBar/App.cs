@@ -17,11 +17,47 @@ public static class App
     internal static WidgetManager Widgets { get; private set; } = null!;
     internal static MediaBridge Media { get; } = new();
 
+    private static MusicIsland? _island;
+
     /// <summary>Push fresh media state shortly after a command so buttons feel instant.</summary>
     internal static async void PushMediaSoon()
     {
         await System.Threading.Tasks.Task.Delay(250);
-        Widgets.Broadcast("media", await Media.SnapshotJsonAsync());
+        await RefreshMedia();
+    }
+
+    private static DateTime _previewUntil = DateTime.MinValue;
+
+    public static void PreviewIsland()
+    {
+        _island ??= new MusicIsland();
+        _previewUntil = DateTime.UtcNow.AddSeconds(12);
+        _island.Preview();
+    }
+
+    private static async System.Threading.Tasks.Task RefreshMedia()
+    {
+        if (DateTime.UtcNow < _previewUntil) return;
+        bool island = SettingsStore.Current.MusicIsland;
+        bool widgets = Widgets.AnyWants("media");
+        if (!island && !widgets)
+        {
+            if (_island != null) { _island.Shutdown(); _island = null; }
+            return;
+        }
+
+        var info = await Media.GetAsync();
+        if (island)
+        {
+            _island ??= new MusicIsland();
+            _island.Update(info);
+        }
+        else if (_island != null)
+        {
+            _island.Shutdown();
+            _island = null;
+        }
+        if (widgets) Widgets.Broadcast("media", MediaBridge.ToJson(info));
     }
     private static TrayIcon? _tray;
     private static SettingsWindow? _settings;
@@ -101,7 +137,7 @@ public static class App
                 var json = await System.Threading.Tasks.Task.Run(() => ProcessStats.SnapshotJson());
                 Widgets.Broadcast("processes", json);
             }
-            if (Widgets.AnyWants("media")) Widgets.Broadcast("media", await Media.SnapshotJsonAsync());
+            await RefreshMedia();
         };
         statsTimer.Start();
 
@@ -111,9 +147,21 @@ public static class App
 
         if (firstRun) _app.Dispatcher.BeginInvoke(() => ShowSettings(), DispatcherPriority.ApplicationIdle);
 
+        var snapshotDir = Environment.GetEnvironmentVariable("LIQUIDBAR_ISLAND_SNAPSHOTS");
+        if (!string.IsNullOrEmpty(snapshotDir))
+        {
+            _app.Dispatcher.BeginInvoke(async () =>
+            {
+                _island ??= new MusicIsland();
+                _previewUntil = DateTime.UtcNow.AddMinutes(1);
+                await _island.DebugSnapshotsAsync(snapshotDir);
+            }, DispatcherPriority.ApplicationIdle);
+        }
+
         _app.Run();
 
         statsTimer.Stop();
+        _island?.Shutdown();
         Widgets.CloseAll();
         Engine.Dispose();
         _tray.Dispose();
