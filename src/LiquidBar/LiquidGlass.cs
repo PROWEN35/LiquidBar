@@ -18,8 +18,7 @@ namespace LiquidBar;
 /// material). A pixel shader lenses the real desktop pixels behind it:
 ///  * near-clear body, no grey fill;
 ///  * quarter-circle bevel, normals from the bevel's height gradient;
-///  * refraction pulls the backdrop toward the centre, strongest at the rim, with a small
-///    RGB split along the normal (dispersion);
+///  * refraction pulls the backdrop toward the centre, strongest at the rim (no colour fringe);
 ///  * Blinn-Phong highlights from a top-left key light and a faint bottom-right fill,
 ///    a Fresnel rim and a crisp top-lit edge line;
 ///  * a soft contact shadow outside.
@@ -108,13 +107,9 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float edge = 1 - saturate(-d / bw);            // 1 at the rim, 0 on the flat top
     float3 V = float3(0, 0, 1);
 
-    // Lensing: pull the backdrop toward the centre, strongest on the rim. RGB split along N.
+    // Lensing: pull the backdrop toward the centre, strongest on the rim. No colour fringe.
     float2 off = -N.xy * C2.z;
-    float2 ca = N.xy * (0.8 + 3.2 * edge);
-    float3 col;
-    col.r = tap(p + off + ca).r;
-    col.g = tap(p + off).g;
-    col.b = tap(p + off - ca).b;
+    float3 col = tap(p + off);
 
     float cardW = 1 - smoothstep(2, 16, cardD(p));      // 1 on the card, 0 on threads / drops
 
