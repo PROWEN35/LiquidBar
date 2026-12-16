@@ -1023,6 +1023,8 @@ internal sealed class MusicIsland : Window
 
     private void SetState(State state)
     {
+        // Always the full player (the look it has while hovered); it never shrinks to the mini bar.
+        if (state is State.Compact or State.Nub) state = State.Expanded;
         if (state == _state && state != State.Hidden) return;
         _state = state;
         switch (state)
@@ -1290,9 +1292,13 @@ internal sealed class MusicIsland : Window
 
     private bool NearDock()
     {
-        if (!DockPosition(out var x, out var y, out _)) return false;
-        double ddx = (_winX - x) / _scale + _tx.X, ddy = (_winY - y) / _scale + _ty.X;
-        return Math.Abs(ddx) < 190 && ddy > -95;   // drop it near its spot on the bar and it snaps back in
+        if (!DockPosition(out _, out _, out _)) return false;
+        var tray = Native.FindWindow("Shell_TrayWnd", null);
+        if (!Native.GetWindowRect(tray, out var bar)) return false;
+        // Drop it anywhere over the taskbar (or just above it) and it snaps back into its spot.
+        double cardBottom = _winY + (CanvasH - Math.Max(0, _gap.X) + _ty.X) * _scale;
+        double cardCenter = _winX + (CanvasW / 2 + _tx.X) * _scale;
+        return cardBottom > bar.Top - 70 * _scale && cardCenter > bar.Left && cardCenter < bar.Right;
     }
 
     private void Redock()

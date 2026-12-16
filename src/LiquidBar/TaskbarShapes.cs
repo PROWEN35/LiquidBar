@@ -215,7 +215,20 @@ internal sealed class TaskbarShapes : IDisposable
             {
                 foreach (var hwnd in _scanTargets)
                 {
-                    try { _islands[hwnd] = FindIslands(hwnd); }
+                    try
+                    {
+                        var next = FindIslands(hwnd);
+                        // While Start or Search is open the taskbar's automation tree briefly reports
+                        // nothing, or one element spanning the whole bar. Keep the last good islands
+                        // instead of turning the bar into one full-width slab.
+                        if (_islands.TryGetValue(hwnd, out var prev) && prev.Count > 0 && Native.GetWindowRect(hwnd, out var bar))
+                        {
+                            double span(List<Rect> l) => l.Count == 0 ? 0 : l.Max(r => r.Right) - l.Min(r => r.Left);
+                            bool collapsed = next.Count == 0 || (span(next) > bar.Width * 0.85 && span(prev) < bar.Width * 0.85);
+                            if (collapsed) continue;
+                        }
+                        _islands[hwnd] = next;
+                    }
                     catch { /* UIA can fail while Explorer restarts */ }
                 }
             }
