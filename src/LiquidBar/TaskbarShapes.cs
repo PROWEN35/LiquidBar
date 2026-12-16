@@ -127,7 +127,7 @@ internal sealed class TaskbarShapes : IDisposable
     {
         if (rects == null && clip == null)
         {
-            if (_applied.Remove(taskbar)) Native.SetWindowRgn(taskbar, IntPtr.Zero, true);
+            if (_applied.Remove(taskbar)) ShellQueue.Post(taskbar, "rgn", () => Native.SetWindowRgn(taskbar, IntPtr.Zero, true));
             return;
         }
 
@@ -136,6 +136,18 @@ internal sealed class TaskbarShapes : IDisposable
         bool lost = !HasRegion(taskbar); // Explorer drops the region when it resizes the bar
         if (!lost && _applied.TryGetValue(taskbar, out var prev) && prev == key) return;
 
+        // Built on the worker too: a call replaced before it runs never makes its region.
+        var copy = rects?.ToList();
+        ShellQueue.Post(taskbar, "rgn", () =>
+        {
+            var region = BuildRegion(copy, radius, clip);
+            if (Native.SetWindowRgn(taskbar, region, true) == 0) Native.DeleteObject(region); // on success Windows owns it
+        });
+        _applied[taskbar] = key;
+    }
+
+    private static IntPtr BuildRegion(List<Rect>? rects, double radius, Rect? clip)
+    {
         IntPtr region;
         if (rects != null)
         {
@@ -175,9 +187,7 @@ internal sealed class TaskbarShapes : IDisposable
             Native.CombineRgn(region, region, clipRgn, 1 /* RGN_AND */);
             Native.DeleteObject(clipRgn);
         }
-
-        if (Native.SetWindowRgn(taskbar, region, true) == 0) Native.DeleteObject(region); // on success Windows owns it
-        _applied[taskbar] = key;
+        return region;
     }
 
     private static bool HasRegion(IntPtr hwnd)

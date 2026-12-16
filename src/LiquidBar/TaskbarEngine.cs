@@ -236,10 +236,13 @@ internal sealed class TaskbarEngine : IDisposable
                 var last = _lastShape.TryGetValue(tb, out var ls) ? ls : (null, 0);
                 _shapes.Apply(tb, last.Shape, last.Radius, ClipToHome(tb, r));
                 // Glass off while tucked away, back on the moment it starts sliding out.
-                bool tucked = Tucked(tb, r);
+                // A fully clear bar (our glass layer draws the glass) has nothing to spill, and
+                // turning its accent off shows it bare black while it slides back up.
                 bool lg = _lastGlass.TryGetValue(tb, out var g0) && g0;
-                if (tucked && _accentOff.Add(tb)) Accent(tb, TaskbarMode.Normal, SettingsStore.Current);
-                else if (!tucked && _accentOff.Remove(tb)) Accent(tb, _lastMode.TryGetValue(tb, out var lm) ? lm : SettingsStore.Current.Mode, SettingsStore.Current, lg);
+                bool tucked = Tucked(tb, r);
+                bool accentOff = tucked && !lg;
+                if (accentOff && _accentOff.Add(tb)) Accent(tb, TaskbarMode.Normal, SettingsStore.Current);
+                else if (!accentOff && _accentOff.Remove(tb)) Accent(tb, _lastMode.TryGetValue(tb, out var lm) ? lm : SettingsStore.Current.Mode, SettingsStore.Current, lg);
                 if (_glassBars.ContainsKey(tb)) SyncGlass(tb, lg && !tucked, last.Shape, last.Radius);
             }
 
@@ -331,11 +334,12 @@ internal sealed class TaskbarEngine : IDisposable
             Native.GetWindowRect(tb, out var bounds);
             _lastMode[tb] = mode;
             bool tucked = Tucked(tb, bounds);
-            if (tucked) _accentOff.Add(tb); else _accentOff.Remove(tb);
             // Liquid Glass: the taskbar goes fully clear and our own glass layer draws beneath it.
             bool useGlass = mode == TaskbarMode.LiquidGlass && monitor != fullscreenMonitor && TaskbarGlass.Available;
             _lastGlass[tb] = useGlass;
-            Accent(tb, tucked ? TaskbarMode.Normal : mode, s, useGlass);
+            bool accentOff = tucked && !useGlass;
+            if (accentOff) _accentOff.Add(tb); else _accentOff.Remove(tb);
+            Accent(tb, accentOff ? TaskbarMode.Normal : mode, s, useGlass);
 
             var target = solid ? null : _shapes.Compute(tb, bounds, s.Shape, s);
             List<System.Windows.Rect>? shape;
@@ -406,7 +410,7 @@ internal sealed class TaskbarEngine : IDisposable
             policy.AccentState = Native.AccentState.TransparentGradient;
             policy.AccentFlags = 2;
             policy.GradientColor = 0;
-            Send(hwnd, policy);
+            Post(hwnd, policy);
             return;
         }
         switch (mode)
@@ -437,8 +441,12 @@ internal sealed class TaskbarEngine : IDisposable
                 policy.GradientColor = alpha << 24 | (tint & 0xFFFFFF);
                 break;
         }
-        Send(hwnd, policy);
+        Post(hwnd, policy);
     }
+
+    /// <summary>Sets the accent off the UI thread (see <see cref="ShellQueue"/>).</summary>
+    private static void Post(IntPtr hwnd, Native.AccentPolicy policy) =>
+        ShellQueue.Post(hwnd, "accent", () => Send(hwnd, policy));
 
     internal static void Send(IntPtr hwnd, Native.AccentPolicy policy)
     {
@@ -506,6 +514,9 @@ internal sealed class TaskbarEngine : IDisposable
         _timer.Stop();
         _autoHideTimer.Stop();
         _musicTimer.Stop();
+        // Queued calls must not land after the bar is put back.
+        ShellQueue.Cancel();
+        ShellQueue.Flush(600);
         _shapes.ClearAll();
         foreach (var tb in FindTaskbars()) Send(tb, new Native.AccentPolicy { AccentState = Native.AccentState.Disabled });
         TapHelper.SetBackgroundHidden(false);
