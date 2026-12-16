@@ -56,7 +56,9 @@ internal sealed class MusicIsland : Window
     private static readonly IEasingFunction EaseOut = new QuinticEase { EasingMode = EasingMode.EaseOut };
 
     // Expanded / compact / nub sizes.
-    private const double ExpW = 392, ExpH = 168, ExpR = 30;
+    // The full player, drawn at 74% so it sits neatly on the taskbar.
+    private const double ExpScale = 0.74;
+    private const double ExpW = 392 * ExpScale, ExpH = 168 * ExpScale, ExpR = 30 * ExpScale;
     private const double CmpW = 290, CmpR = 20;
     private double _barH = 48;
     /// <summary>Compact (docked) height: fits inside the taskbar with a small margin.</summary>
@@ -342,8 +344,10 @@ internal sealed class MusicIsland : Window
 
     private void BuildExpanded()
     {
-        _expanded.Margin = new Thickness(16);
+        _expanded.Margin = new Thickness(16 * ExpScale);
         _expanded.RenderTransform = _expandedShift;
+        _expanded.LayoutTransform = new ScaleTransform(ExpScale, ExpScale);
+        _expanded.Width = 392 - 32;   // laid out at full size, then scaled down as a whole
         _expanded.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
         _expanded.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -1279,10 +1283,12 @@ internal sealed class MusicIsland : Window
     private void Rebase()
     {
         _rebasePending = false;
-        double ox = _tx.X, oy = _ty.X;
+        // Move the window to where the card is heading (not where it is mid-bounce), so the card
+        // always settles fully inside its window instead of being cut off at the edge.
+        double ox = _tx.Target, oy = _ty.Target;
         MoveWindow(_winX + ox * _scale, _winY + oy * _scale);
-        _tx.X = 0; _tx.Target -= ox;
-        _ty.X = 0; _ty.Target -= oy;
+        _tx.X -= ox; _tx.Target = 0;
+        _ty.X -= oy; _ty.Target = 0;
         _regionKey = "";
         _neck.Snap(0);
         _pressWindow = new Point(_winX, _winY);
