@@ -57,7 +57,10 @@ internal sealed class MusicIsland : Window
 
     // Expanded / compact / nub sizes.
     private const double ExpW = 392, ExpH = 168, ExpR = 30;
-    private const double CmpW = 290, CmpH = 50, CmpR = 25;
+    private const double CmpW = 290, CmpR = 20;
+    private double _barH = 48;
+    /// <summary>Compact (docked) height: fits inside the taskbar with a small margin.</summary>
+    private double CmpH => Math.Clamp(_barH - 8, 30, 50);
     private const double NubW = 112, NubH = 7, NubR = 3.5;
 
     // Shape springs: width and height use different stiffness so the morph "blobs".
@@ -92,6 +95,7 @@ internal sealed class MusicIsland : Window
     private BackdropCapture? _capture;
     private WriteableBitmap? _backdrop, _frost;
     private PullLook _glassLook = PullLook.Water;
+    private double _lookOnCard;
     private bool _haveBackdrop;
     private readonly List<StickyStrand.GlassBlob> _blobs = new();
     private readonly List<StickyStrand.GlassCap> _caps = new();
@@ -299,13 +303,13 @@ internal sealed class MusicIsland : Window
 
     private void BuildCompact()
     {
-        _compact.Margin = new Thickness(8, 8, 16, 8);
+        _compact.Margin = new Thickness(6, 5, 14, 5);
         _compact.RenderTransform = _compactShift;
         _compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _compact.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _compact.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        ArtPlaceholder(_compactArt, 34, 12);
+        ArtPlaceholder(_compactArt, 30, 10);
         _compact.Children.Add(_compactArt);
 
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(11, 0, 12, 0) };
@@ -664,7 +668,8 @@ internal sealed class MusicIsland : Window
     {
         base.OnSourceInitialized(e);
         _hwnd = new WindowInteropHelper(this).Handle;
-        if (_glass != null) LiquidGlass.Exclude(_hwnd);   // never capture ourselves
+        // Not hidden from capture (it shows in screenshots and screen sharing): the shader reads
+        // the backdrop just outside its own shape, so it never sees its own pixels.
         var ex = (long)Native.GetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE);
         Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE));
     }
@@ -1032,11 +1037,11 @@ internal sealed class MusicIsland : Window
                 _compactOpacity.Target = 0; _expandedOpacity.Target = 0;
                 break;
             case State.Compact:
-                _w.Target = CmpW; _h.Target = CmpH; _r.Target = CmpR; _gap.Target = 12; _alpha.Target = 1; _neck.Target = _detached ? 0 : RestNeck;
+                _w.Target = CmpW; _h.Target = CmpH; _r.Target = CmpR; _gap.Target = _detached ? 12 : 4; _alpha.Target = 1; _neck.Target = _detached ? 0 : RestNeck;
                 _compactOpacity.Target = 1; _expandedOpacity.Target = 0;
                 break;
             case State.Expanded:
-                _w.Target = ExpW; _h.Target = ExpH; _r.Target = ExpR; _gap.Target = 14; _alpha.Target = 1; _neck.Target = _detached ? 0 : RestNeck;
+                _w.Target = ExpW; _h.Target = ExpH; _r.Target = ExpR; _gap.Target = _detached ? 14 : 4; _alpha.Target = 1; _neck.Target = _detached ? 0 : RestNeck;
                 _compactOpacity.Target = 0; _expandedOpacity.Target = 1;
                 SyncVolume();
                 // Squash & stretch: it bulges sideways first, then rises — like a droplet swelling.
@@ -1057,8 +1062,11 @@ internal sealed class MusicIsland : Window
         var tray = Native.FindWindow("Shell_TrayWnd", null);
         if (tray == IntPtr.Zero || !Native.GetWindowRect(tray, out var r)) return false;
         scale = TaskbarShapes.Scale(tray);
-        x = r.Left + (r.Width - CanvasW * scale) / 2;
-        y = r.Top - CanvasH * scale;
+        // On the taskbar itself, in the empty stretch left of the centred app icons, like another
+        // island. The canvas bottom sits on the bar's bottom edge.
+        x = r.Left + r.Width * 0.26 - CanvasW * scale / 2;
+        y = r.Bottom - CanvasH * scale;
+        _barH = r.Height / scale;
         return true;
     }
 
@@ -1284,7 +1292,7 @@ internal sealed class MusicIsland : Window
     {
         if (!DockPosition(out var x, out var y, out _)) return false;
         double ddx = (_winX - x) / _scale + _tx.X, ddy = (_winY - y) / _scale + _ty.X;
-        return Math.Abs(ddx) < 140 && ddy > -70;
+        return Math.Abs(ddx) < 190 && ddy > -95;   // drop it near its spot on the bar and it snaps back in
     }
 
     private void Redock()
@@ -1468,7 +1476,7 @@ internal sealed class MusicIsland : Window
             _glassImg.Height = h;
             _glass.Set(0, x, y, w, h);
             _haveBackdrop = true;
-            _glass.Set(4, Environment.TickCount64 / 1000.0 % 1000, 1, 0, 0);
+            _glass.Set(4, Environment.TickCount64 / 1000.0 % 1000, 1, _lookOnCard, 0);
         }
         finally { _capture?.Consumed(); }
     }
@@ -1516,7 +1524,10 @@ internal sealed class MusicIsland : Window
         double bevel = Math.Max(1.5, Math.Min(nub ? 3 : 18, Math.Min(card.Width, card.Height) / 2 - 1));
         g.Set(2, radius, bevel, nub ? 1.5 : 16, 14);
         g.Set(3, look, Math.Clamp(_alpha.X, 0, 1), 0.12, nub ? 0 : 0.85);
-        g.Set(4, Environment.TickCount64 / 1000.0 % 1000, _haveBackdrop ? 1 : 0, 0, 0);
+        // The player takes the material too (chrome or clouds); glass keeps its frosted card.
+        _lookOnCard = look == 0 ? 0 : 1;
+        g.Set(4, Environment.TickCount64 / 1000.0 % 1000, _haveBackdrop ? 1 : 0, _lookOnCard, 0);
+        g.Set(23, 1, 0, 26, 0);   // read just outside the shape
         for (int i = 0; i < 8; i++)
         {
             if (i < _blobs.Count) { var e = _blobs[i]; g.Set(5 + i, e.X, e.Y, e.Rx, e.Ry); }
@@ -1752,16 +1763,10 @@ internal sealed class MusicIsland : Window
         async System.Threading.Tasks.Task<BitmapSource?> GrabScreenAsync(double sx, double sy, double scale = 0.4)
         {
             if (_hwnd == IntPtr.Zero) return null;
-            if (_capture != null) _capture.Paused = true;
             await System.Threading.Tasks.Task.Delay(30);
-            LiquidGlass.Exclude(_hwnd, false);
-            await System.Threading.Tasks.Task.Delay(90);
             int pw = (int)(CanvasW * _scale), ph = (int)((CanvasH + 60) * _scale);
             using var bmp = new System.Drawing.Bitmap(pw, ph);
             using (var gr = System.Drawing.Graphics.FromImage(bmp)) gr.CopyFromScreen((int)sx, (int)sy, 0, 0, bmp.Size);
-            LiquidGlass.Exclude(_hwnd, true);
-            await System.Threading.Tasks.Task.Delay(30);
-            if (_capture != null) _capture.Paused = false;
             var hb = bmp.GetHbitmap();
             try
             {

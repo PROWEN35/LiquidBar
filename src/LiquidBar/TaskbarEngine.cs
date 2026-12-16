@@ -39,6 +39,10 @@ internal sealed class TaskbarEngine : IDisposable
         _autoHideTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(30) };
         _autoHideTimer.Tick += (_, _) => FollowAutoHide();
 
+        // Music makes the glass taskbar shiver: read the output level ~30 times a second.
+        _musicTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+        _musicTimer.Tick += (_, _) => FollowMusic();
+        _musicTimer.Start();
         _animTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
         _animTimer.Tick += (_, _) => AnimateIslands();
     }
@@ -171,6 +175,19 @@ internal sealed class TaskbarEngine : IDisposable
             _accentNow[tb] = key;
             _shapes.Invalidate(tb);
         }
+    }
+
+    private readonly DispatcherTimer _musicTimer;
+    private double _musicLevel;
+
+    private void FollowMusic()
+    {
+        if (_glassBars.Count == 0) return;
+        double peak = AudioVolume.TryGetPeaks(out var l, out var r) ? Math.Max(l, r) : 0;
+        // Fast attack, slower release, like a VU meter.
+        _musicLevel = peak > _musicLevel ? _musicLevel + (peak - _musicLevel) * 0.6 : _musicLevel * 0.82;
+        double lv = Math.Clamp(Math.Pow(_musicLevel, 0.7), 0, 1);
+        foreach (var g in _glassBars.Values) g.SetLevel(lv < 0.01 ? 0 : lv);
     }
 
     /// <summary>Debug only (LIQUIDBAR_TASKBAR_SHOT=file): photograph the primary taskbar's glass once it is showing.</summary>
@@ -483,6 +500,7 @@ internal sealed class TaskbarEngine : IDisposable
         _restored = true;
         _timer.Stop();
         _autoHideTimer.Stop();
+        _musicTimer.Stop();
         _shapes.ClearAll();
         foreach (var tb in FindTaskbars()) Send(tb, new Native.AccentPolicy { AccentState = Native.AccentState.Disabled });
         TapHelper.SetBackgroundHidden(false);

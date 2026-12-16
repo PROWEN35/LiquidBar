@@ -62,7 +62,8 @@ internal sealed class TaskbarGlass : Window
         var ex = (long)Native.GetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE);
         ex |= Native.WS_EX_TRANSPARENT | Native.WS_EX_TOOLWINDOW | Native.WS_EX_LAYERED | Native.WS_EX_NOACTIVATE;
         Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, new IntPtr(ex));
-        LiquidGlass.Exclude(_hwnd);   // never capture our own glass
+        // Not hidden from capture: it shows in screenshots and screen sharing. The shader reads
+        // the strip above the bar, so it never sees its own pixels.
     }
 
     /// <param name="shape">Island rectangles relative to the taskbar, physical px. Null = the whole bar.</param>
@@ -111,7 +112,20 @@ internal sealed class TaskbarGlass : Window
             if (i < rects.Count) { var r = rects[i]; _glass.Set(19 + i, r.X, r.Y, r.Width, r.Height); }
             else _glass.Set(19 + i, 0, 0, 0, 0);
         }
-        _capture.Request(new Int32Rect(_rect.Left, _rect.Top, _rect.Width, _rect.Height));
+        _glass.Set(23, 2, 0, 3, _level);                                   // read the strip above the bar
+        // Capture the bar plus the strip above it (the shader mirrors that strip into the glass).
+        int above = _rect.Height + 8;
+        _capture.Request(new Int32Rect(_rect.Left, _rect.Top - above, _rect.Width, _rect.Height + above));
+    }
+
+    private double _level;
+
+    /// <summary>Music level 0..1: the islands shiver and pulse with it.</summary>
+    public void SetLevel(double level)
+    {
+        if (Math.Abs(level - _level) < 0.004) return;
+        _level = level;
+        if (IsVisible) { _glass.Set(23, 2, 0, 3, level); _glass.Set(4, GlassEffect.Now, _have ? 1 : 0, 1, 0); }
     }
 
     private void OnBackdrop(byte[] buf, byte[] small, int sw, int sh, Int32Rect r)
@@ -145,18 +159,12 @@ internal sealed class TaskbarGlass : Window
     public async System.Threading.Tasks.Task ShotAsync(string file)
     {
         if (_hwnd == IntPtr.Zero || !IsVisible) return;
-        _capture.Paused = true;
         await System.Threading.Tasks.Task.Delay(40);
-        LiquidGlass.Exclude(_hwnd, false);
-        await System.Threading.Tasks.Task.Delay(120);
         using (var bmp = new System.Drawing.Bitmap(_rect.Width, _rect.Height + 60))
         {
             using (var g = System.Drawing.Graphics.FromImage(bmp)) g.CopyFromScreen(_rect.Left, _rect.Top - 60, 0, 0, bmp.Size);
             bmp.Save(file);
         }
-        LiquidGlass.Exclude(_hwnd, true);
-        await System.Threading.Tasks.Task.Delay(40);
-        _capture.Paused = false;
     }
 
     protected override void OnClosed(EventArgs e)

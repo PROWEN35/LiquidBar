@@ -38,6 +38,7 @@ float4 C4   : register(c4);   // time, ready, look on card/islands too (taskbar)
 float4 B[8] : register(c5);   // blobs: x, y, rx, ry (rx <= 0 off)
 float4 CAP[6] : register(c13);// capsules: (ax, ay, ra, on) (bx, by, rb, 0)
 float4 BOX[4] : register(c19);// extra rounded boxes (taskbar islands): x, y, w, h (w <= 0 off); radius = C2.x
+float4 SRC  : register(c23);  // backdrop source: mode (0 under the pixel, 1 just outside the shape, 2 the strip above the bar), bar top y, margin, music level
 
 float sdBox(float2 p, float2 b, float r) { float2 q = abs(p) - b + r; return length(max(q, 0)) + min(max(q.x, q.y), 0) - r; }
 float sdEll(float2 p, float2 r) { r = max(r, 0.5); float k0 = length(p / r); float k1 = length(p / (r * r)); return k0 * (k0 - 1) / max(k1, 1e-4); }
@@ -80,6 +81,8 @@ float scene(float2 p)
         float4 e = B[j];
         if (e.z > 0) d = smin(d, sdEll(p - e.xy, e.zw), k * 0.75);
     }
+    // Music: the surface shivers with the sound (taskbar only; level is 0 elsewhere).
+    if (SRC.w > 0.002) d -= SRC.w * 2.6 * sin(p.x * 0.11 - C4.x * 14.0) * (0.6 + 0.4 * sin(p.x * 0.023 + C4.x * 3.0));
     return d;
 }
 
@@ -114,7 +117,7 @@ float sparkles(float2 p)
         if (BOX[i].z > 0) s += star(p - float2(BOX[i].x + BOX[i].z * 0.16, BOX[i].y + 3), C4.x * 1.3 + i * 2.1);
     return s;
 }
-float3 chrome(float2 p, float d, float3 N)
+float3 chrome(float2 p, float d, float3 N, float2 sp)
 {
     // A liquid surface: slow ripples bend the reflections.
     float t = C4.x;
@@ -136,7 +139,7 @@ float3 chrome(float2 p, float d, float3 N)
     v += exp(-pow((R.x - 0.55) / 0.06, 2)) * 0.6 * horizon;   // a tall strip light
     v += 0.22 * exp(-pow((u + 0.55 - 0.15 * sin(p.x * 0.019 + t * 0.3)) / 0.05, 2));   // a soft reflection line across the dark body
     float3 c = v * float3(0.93, 0.94, 1.0);
-    c = lerp(c, tap(p + N.xy * 36), 0.12);                    // a hint of what is around it
+    c = lerp(c, tap(sp + N.xy * 12), 0.12);                   // a hint of what is around it
     // Holographic thin-film sheen where light meets dark, like oil on polished silver.
     float edgeBand = exp(-pow((u - 0.02) / 0.09, 2)) * (1 - pow(1 - saturate(N.z), 2));   // not on the steep corners
     float3 iri = 0.5 + 0.5 * cos(6.2832 * (u * 2.2 + R.x * 0.8 + float3(0, 0.33, 0.67)));
@@ -172,6 +175,15 @@ float fbm(float2 p)
 }
 #endif
 
+// Where to read the backdrop. The glass shows up in screenshots and screen sharing, so its own
+// pixels are in the captured image: read only what is outside the shape (or above the bar).
+float2 srcPoint(float2 p, float d, float2 grad)
+{
+    if (SRC.x > 1.5) return float2(p.x, SRC.y - SRC.z - (p.y - SRC.y) * 0.8);
+    if (SRC.x > 0.5) return p + grad * (max(-d, 0) + SRC.z);
+    return p;
+}
+
 float4 main(float2 uv : TEXCOORD) : COLOR
 {
     float2 p = C0.xy + uv * C0.zw;
@@ -203,8 +215,12 @@ float4 main(float2 uv : TEXCOORD) : COLOR
 
     float bw = C2.y;
     float h  = bevel(d, bw);
-    float hx = bevel(scene(p + float2(1, 0)), bw);
-    float hy = bevel(scene(p + float2(0, 1)), bw);
+    float sx = scene(p + float2(1, 0)), sy = scene(p + float2(0, 1));
+    float hx = bevel(sx, bw);
+    float hy = bevel(sy, bw);
+    float2 grad = float2(sx - d, sy - d);
+    grad = grad / max(length(grad), 1e-4);            // points out of the shape
+    float2 sp = srcPoint(p, d, grad);
     float2 g = float2(hx - h, hy - h);            // height gradient, points inward
     float3 N = normalize(float3(-g * 1.15, 1));     // N.xy points outward on the bevel
     float edge = 1 - saturate(-d / bw);            // 1 at the rim, 0 on the flat top
@@ -212,7 +228,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
 
     // Lensing: pull the backdrop toward the centre, strongest on the rim. No colour fringe.
     float2 off = -N.xy * C2.z;
-    float3 col = tap(p + off);
+    float3 col = tap(sp + off);
 
     float cardW = 1 - smoothstep(2, 16, cardD(p));      // 1 on the card, 0 on threads / drops
 
@@ -220,7 +236,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float fr = C3.w * cardW;
     if (fr > 0.01)
     {
-        float2 q = p + off;
+        float2 q = sp + off;
         float3 f = ftap(q) * 0.4 + (ftap(q + float2(3, 1)) + ftap(q - float2(3, 1)) + ftap(q + float2(-1, 3)) + ftap(q - float2(-1, 3))) * 0.15;
         col = lerp(col, f, saturate(fr));
     }
@@ -253,7 +269,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float3 outc = glass;
     float a = saturate(0.5 - d) * alpha;
 #if LOOK == 1
-    float3 ch = chrome(p, d, N) + sparkles(p);
+    float3 ch = chrome(p, d, N, sp) + sparkles(p);
     outc = lerp(glass, ch, lookW);
 #elif LOOK == 2
     float t = C4.x;
@@ -275,6 +291,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     outc = lerp(glass, cl, lookW);
     a = lerp(saturate(0.5 - d), ca, lookW) * alpha;
 #endif
+    outc *= 1 + SRC.w * 0.15;                           // and pulses a little brighter
     return float4(saturate(outc) * a, a);
 }
 ";
@@ -350,7 +367,7 @@ internal sealed class GlassEffect : ShaderEffect
 {
     public static readonly DependencyProperty InputProperty = RegisterPixelShaderSamplerProperty("Input", typeof(GlassEffect), 0, SamplingMode.Bilinear);
     public static readonly DependencyProperty FrostProperty = RegisterPixelShaderSamplerProperty("Frost", typeof(GlassEffect), 1, SamplingMode.Bilinear);
-    private static readonly DependencyProperty[] Regs = new DependencyProperty[23];
+    private static readonly DependencyProperty[] Regs = new DependencyProperty[24];
 
     static GlassEffect()
     {
