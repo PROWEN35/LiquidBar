@@ -91,6 +91,7 @@ internal sealed class MusicIsland : Window
     private GlassEffect? _glass;
     private BackdropCapture? _capture;
     private WriteableBitmap? _backdrop, _frost;
+    private PullLook _glassLook = PullLook.Water;
     private bool _haveBackdrop;
     private readonly List<StickyStrand.GlassBlob> _blobs = new();
     private readonly List<StickyStrand.GlassCap> _caps = new();
@@ -1498,6 +1499,19 @@ internal sealed class MusicIsland : Window
         }
         ApplyLook(SettingsStore.Current.PullLook);
         int look = _look switch { PullLook.Chrome => 1, PullLook.Cloud => 2, _ => 0 };
+        if (_glassLook != (_look ?? PullLook.Water))
+        {
+            // A fresh effect per material: swapping the shader on a live effect loses its textures.
+            _glassLook = _look ?? PullLook.Water;
+            var fresh = new GlassEffect(LiquidGlass.Compile(_glassLook)!)
+            {
+                Frost = _frost != null ? new ImageBrush(_frost) { Stretch = Stretch.Fill } : new ImageBrush(new WriteableBitmap(1, 1, 96, 96, PixelFormats.Bgra32, null)),
+            };
+            _glass = fresh;
+            _glassImg!.Effect = fresh;
+            g = fresh;
+            g.Set(0, Canvas.GetLeft(_glassImg), Canvas.GetTop(_glassImg), _glassImg.Width, _glassImg.Height);
+        }
         g.Set(1, card.X, card.Y, card.Width, card.Height);
         double bevel = Math.Max(1.5, Math.Min(nub ? 3 : 18, Math.Min(card.Width, card.Height) / 2 - 1));
         g.Set(2, radius, bevel, nub ? 1.5 : 16, 14);

@@ -34,7 +34,7 @@ float4 C0   : register(c0);   // bbox x, y, w, h (DIPs): the area this element c
 float4 CARD : register(c1);   // card x, y, w, h
 float4 C2   : register(c2);   // card radius, bevel width, refraction px, smooth-min k
 float4 C3   : register(c3);   // look (0 glass, 1 chrome, 2 cloud), alpha, dim, frost px
-float4 C4   : register(c4);   // time, ready, 0, 0
+float4 C4   : register(c4);   // time, ready, look on card/islands too (taskbar), 0
 float4 B[8] : register(c5);   // blobs: x, y, rx, ry (rx <= 0 off)
 float4 CAP[6] : register(c13);// capsules: (ax, ay, ra, on) (bx, by, rb, 0)
 float4 BOX[4] : register(c19);// extra rounded boxes (taskbar islands): x, y, w, h (w <= 0 off); radius = C2.x
@@ -80,12 +80,6 @@ float scene(float2 p)
         float4 e = B[j];
         if (e.z > 0) d = smin(d, sdEll(p - e.xy, e.zw), k * 0.75);
     }
-    if (C3.x > 1.5)
-    {
-        // Cloud: scalloped, puffy outline away from the card.
-        float w = saturate(cardD(p) / 10);
-        d -= w * 3.5 * abs(sin(p.x * 0.23 + sin(p.y * 0.11) * 2.0) * sin(p.y * 0.21 + C4.x * 0.5));
-    }
     return d;
 }
 
@@ -94,18 +88,114 @@ float bevel(float d, float bw) { float t = clamp(-d, 0, bw); return sqrt(max(t *
 float3 tap(float2 p) { return tex2Dlod(bg, float4(saturate((p - C0.xy) / C0.zw), 0, 0)).rgb; }
 float3 ftap(float2 p) { return tex2Dlod(frostTex, float4(saturate((p - C0.xy) / C0.zw), 0, 0)).rgb; }
 
+#if LOOK == 1
+// ---- Liquid chrome: a mirror in a photo studio, with a holographic thin-film sheen.
+float3 studio(float3 r)
+{
+    float up = -r.y;
+    float v = 0.015;
+    v += smoothstep(0.0, 0.95, up) * 0.30;                                     // soft sky above
+    v += exp(-pow((up - 0.58) / 0.07, 2)) * 1.7;                               // long softbox overhead
+    v += exp(-pow((r.x - 0.62) / 0.08, 2)) * smoothstep(-0.7, 0.3, up) * 1.15; // tall strip light, right
+    v += exp(-pow((r.x + 0.78) / 0.11, 2)) * 0.55;                             // fill, left
+    v += exp(-pow((up + 0.5) / 0.09, 2)) * 0.22;                               // floor bounce
+    return v.xxx;
+}
+float star(float2 q, float t)
+{
+    float tw = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(t), 3);
+    return tw * (exp(-abs(q.x) / 0.8) * exp(-abs(q.y) / 16) + exp(-abs(q.y) / 0.8) * exp(-abs(q.x) / 16) + exp(-dot(q, q) / 8) * 1.4);
+}
+float sparkles(float2 p)
+{
+    float s = 0;
+    if (CARD.z > 0 && C4.z > 0.5) s += star(p - float2(CARD.x + CARD.z * 0.15, CARD.y + 2), C4.x * 1.3);
+    [loop] for (int i = 0; i < 4; i++)
+        if (BOX[i].z > 0) s += star(p - float2(BOX[i].x + BOX[i].z * 0.16, BOX[i].y + 3), C4.x * 1.3 + i * 2.1);
+    return s;
+}
+float3 chrome(float2 p, float d, float3 N)
+{
+    // A liquid surface: slow ripples bend the reflections.
+    float t = C4.x;
+    N = normalize(float3(N.xy * 2.4, N.z));                 // chrome reads as strongly curved, blown-glass metal
+    N = normalize(N + float3(sin(p.x * 0.05 + t * 0.8) * 0.18, sin(p.y * 0.11 - t * 0.6 + p.x * 0.025) * 0.12, 0));
+    float3 R = 2 * N.z * N - float3(0, 0, 1);
+    // Classic chrome: bright sky above a sharp dark horizon, darker ground below. The horizon
+    // bends with the surface, which is what makes chrome read as liquid metal.
+    // Horizon through the middle, rolling along the bar like a liquid surface.
+    float u = -R.y * 1.3 + 0.04 + sin(R.x * 2.6 + t * 0.35) * 0.10
+            + sin(p.x * 0.031 + t * 0.45) * 0.16 + sin(p.x * 0.083 - t * 0.7) * 0.06;
+    float sky = lerp(0.62, 1.0, smoothstep(0.02, 0.7, u));
+    float ground = lerp(0.04, 0.42, smoothstep(-0.12, -1.1, u));
+    float horizon = smoothstep(-0.05, 0.035, u);            // 0 ground .. 1 sky, crisp
+    float v = lerp(ground, sky, horizon);
+    v *= 1 - 0.88 * exp(-pow((u + 0.005) / 0.028, 2));        // the thin dark horizon line
+    v += exp(-pow((R.x - 0.55) / 0.06, 2)) * 0.6 * horizon;   // a tall strip light
+    v *= 1 - 0.55 * exp(-pow((u - 0.5 - 0.18 * sin(p.x * 0.019 + t * 0.3)) / 0.045, 2));   // a second, thinner reflection line
+    float3 c = v * float3(0.93, 0.94, 1.0);
+    c = lerp(c, tap(p + N.xy * 36), 0.12);                    // a hint of what is around it
+    // Holographic thin-film sheen where light meets dark, like oil on polished silver.
+    float edgeBand = exp(-pow((u - 0.02) / 0.09, 2)) + pow(1 - saturate(N.z), 3) * 0.6;
+    float3 iri = 0.5 + 0.5 * cos(6.2832 * (u * 2.2 + R.x * 0.8 + float3(0, 0.33, 0.67)));
+    c = lerp(c, c * (0.45 + iri * 1.1), saturate(edgeBand) * 0.55);
+    float3 H = normalize(normalize(float3(-0.4, -0.8, 1)) + float3(0, 0, 1));
+    c += pow(saturate(dot(N, H)), 300) * 2.5;
+    c += smoothstep(1.2, 0.2, -d) * 0.35;                     // crisp lit edge
+    return saturate(c);
+}
+#endif
+
+#if LOOK == 2
+// ---- Clouds: billowing cumulus, lit from above with soft self-shadowing.
+float hash2(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+float vnoise(float2 p)
+{
+    float2 i = floor(p), f = frac(p);
+    f = f * f * (3 - 2 * f);
+    float a = hash2(i), b = hash2(i + float2(1, 0)), c = hash2(i + float2(0, 1)), e = hash2(i + float2(1, 1));
+    return lerp(lerp(a, b, f.x), lerp(c, e, f.x), f.y);
+}
+float billow(float2 p)
+{
+    float s = 0, a = 0.55;
+    [loop] for (int i = 0; i < 3; i++) { s += a * (1 - abs(vnoise(p) * 2 - 1)); p = p * 2.07 + 9.7; a *= 0.45; }
+    return s;
+}
+float fbm(float2 p)
+{
+    float s = 0, a = 0.5;
+    [loop] for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
+    return s;
+}
+#endif
+
 float4 main(float2 uv : TEXCOORD) : COLOR
 {
     float2 p = C0.xy + uv * C0.zw;
     float d = scene(p);
     float alpha = C3.y;
+#if LOOK == 2
+    float margin = 24;   // billows reach past the shape
+#else
+    float margin = 0.5;
+#endif
 
-    if (d > 0.5)
+    if (d > margin)
     {
+#if LOOK == 1
+        // Chrome glows softly and twinkles.
+        float gl = (exp(-d / 4.0) * 0.30 + exp(-d / 15.0) * 0.13) * alpha;
+        float sp = saturate(sparkles(p)) * alpha;
+        return float4(saturate(float3(0.86, 0.87, 1.0) * gl + sp), saturate(gl + sp));
+#elif LOOK == 2
+        return float4(0, 0, 0, 0);
+#else
         // Soft contact shadow under the glass.
         float ds = max(scene(p - float2(0, 7)), 0);
         float sh = (exp(-ds * ds / 400.0) * 0.20 + exp(-ds / 2.5) * 0.10) * alpha;
         return float4(0, 0, 0, sh);
+#endif
     }
     if (C4.y < 0.5) return float4(0, 0, 0, 0);   // no backdrop yet: draw nothing rather than black
 
@@ -154,32 +244,32 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     glass = lerp(glass, float3(1, 1, 1), fres * 0.22);
     glass += spec + rimLine * 0.55 + innerGlow;
 
-    float3 outc = glass;
-    float look = C3.x;
-    if (look > 0.5)
-    {
-        float3 lk;
-        if (look < 1.5)
-        {
-            // Liquid chrome: a mirror. Reflect the backdrop hard, add sky/ground bands from the normal.
-            float3 env = tap(p - N.xy * 46);
-            float el = dot(env, float3(0.299, 0.587, 0.114));
-            float band = lerp(0.06, 1.0, smoothstep(-0.25, 0.75, -N.y + N.x * 0.15));
-            float c = saturate(band * 0.7 + el * 0.55 - 0.1);
-            c = c * c * (3 - 2 * c);
-            lk = c * float3(0.93, 0.96, 1.0) + spec * 1.4 + rimLine * 0.3;
-        }
-        else
-        {
-            // Cartoon cloud: soft white with a blue-grey underside and a clean outline.
-            float shade = saturate(0.55 - N.y * 0.6 + 0.25 * (1 - edge));
-            lk = lerp(float3(0.78, 0.85, 0.94), float3(1, 1, 1), shade) + spec * 0.35;
-            lk = lerp(lk, float3(0.55, 0.66, 0.82), smoothstep(2.4, 0.9, -d));
-        }
-        outc = lerp(lk, glass, cardW);
-    }
+    // Where the material applies: everywhere on the taskbar, only the threads on the music island.
+    float lookW = 1 - cardW * (1 - C4.z);
 
+
+    float3 outc = glass;
     float a = saturate(0.5 - d) * alpha;
+#if LOOK == 1
+    float3 ch = chrome(p, d, N) + sparkles(p);
+    outc = lerp(glass, ch, lookW);
+#elif LOOK == 2
+    float t = C4.x;
+    // Big, soft cumulus lumps (low frequency), so a thin bar reads as a bank of cloud, not static.
+    float2 q = p * 0.028 + float2(t * 0.02, 0);
+    float bl = billow(q);
+    float dc = d - (bl * 15 - 5);                      // lumps bulge out past the shape
+    float ca = smoothstep(4, -6, dc);                  // soft, fluffy edge
+    float b1 = billow(q + float2(0.0, -0.18));         // a step toward the light (up)
+    float lit = saturate(0.55 + (bl - b1) * 1.8);      // lumps facing up catch the light
+    float under = smoothstep(-0.3, 0.9, N.y);          // lower half falls into shadow
+    float det = fbm(p * 0.07 + t * 0.03);
+    float shade = saturate(0.97 - under * 0.42 - (1 - lit) * 0.20 + (det - 0.5) * 0.08);
+    float3 cl = lerp(float3(0.56, 0.60, 0.67), float3(1.0, 1.0, 1.0), shade);
+    cl += smoothstep(-5, 2, dc) * saturate(0.2 - N.y) * 0.10;   // bright, sunlit rim on top
+    outc = lerp(glass, cl, lookW);
+    a = lerp(saturate(0.5 - d), ca, lookW) * alpha;
+#endif
     return float4(saturate(outc) * a, a);
 }
 ";
@@ -198,38 +288,45 @@ float4 main(float2 uv : TEXCOORD) : COLOR
         [MarshalAs(UnmanagedType.LPStr)] string entry, [MarshalAs(UnmanagedType.LPStr)] string target,
         uint flags1, uint flags2, out ID3DBlob? code, out ID3DBlob? errors);
 
-    private static PixelShader? _shader;
-    private static bool _tried;
+    private static readonly PixelShader?[] _shaders = new PixelShader?[3];
+    private static readonly bool[] _tried = new bool[3];
     public static string? Error { get; private set; }
 
-    /// <summary>The compiled glass shader, or null if this machine can't build it (then the old look is kept).</summary>
-    public static PixelShader? Compile()
+    /// <summary>The glass shader, or null if this machine can't build it (then the old look is kept).</summary>
+    public static PixelShader? Compile() => Compile(PullLook.Water);
+
+    /// <summary>The shader for a material: glass (water), liquid chrome or clouds. Glass is used if the others fail.</summary>
+    public static PixelShader? Compile(PullLook look)
     {
-        if (_tried) return _shader;
-        _tried = true;
+        int i = (int)look;
+        if (_tried[i]) return _shaders[i] ?? (i == 0 ? null : Compile(PullLook.Water));
+        _tried[i] = true;
         try
         {
-            var src = Encoding.ASCII.GetBytes(Shader);
+            var red = i > 0 && Environment.GetEnvironmentVariable("LIQUIDBAR_REDTEST") == "1" ? "#define REDTEST 1\n" : "";
+            var src = Encoding.ASCII.GetBytes("#define LOOK " + i + "\n" + red + Shader);
             int hr = D3DCompile(src, (UIntPtr)src.Length, "glass", IntPtr.Zero, IntPtr.Zero, "main", "ps_3_0",
                 1u << 15 /* OPTIMIZATION_LEVEL3 */, 0, out var code, out var errors);
             if (hr < 0 || code == null)
             {
                 Error = errors != null ? Marshal.PtrToStringAnsi(errors.GetBufferPointer()) : $"hr 0x{hr:X8}";
-                App.Log(new Exception("Glass shader: " + Error));
-                return null;
+                App.Log(new Exception($"Glass shader ({look}): " + Error));
+                return i == 0 ? null : Compile(PullLook.Water);
             }
             var bytes = new byte[(int)code.GetBufferSize()];
             Marshal.Copy(code.GetBufferPointer(), bytes, 0, bytes.Length);
+            if (Environment.GetEnvironmentVariable("LIQUIDBAR_DEBUG_GLASS") == "1")
+                App.Log(new Exception($"dbg compiled {look}: {bytes.Length} bytes"));
             var ps = new PixelShader();
             ps.SetStreamSource(new MemoryStream(bytes));
-            _shader = ps;
+            _shaders[i] = ps;
             return ps;
         }
         catch (Exception ex)
         {
             Error = ex.Message;
             App.Log(ex);
-            return null;
+            return i == 0 ? null : Compile(PullLook.Water);
         }
     }
 
@@ -266,6 +363,18 @@ internal sealed class GlassEffect : ShaderEffect
     }
 
     public Brush Input { get => (Brush)GetValue(InputProperty); set => SetValue(InputProperty, value); }
+
+    /// <summary>Switch material (each look is its own compiled shader).</summary>
+    public void Use(PixelShader? ps)
+    {
+        if (ps == null || ReferenceEquals(PixelShader, ps)) return;
+        PixelShader = ps;
+        UpdateShaderValue(InputProperty);
+        UpdateShaderValue(FrostProperty);
+        for (int i = 0; i < Regs.Length; i++) UpdateShaderValue(Regs[i]);
+    }
+
+    public static double Now => Environment.TickCount64 / 1000.0 % 1000;
     public Brush Frost { get => (Brush)GetValue(FrostProperty); set => SetValue(FrostProperty, value); }
 
     public void Set(int register, double x, double y, double z, double w)

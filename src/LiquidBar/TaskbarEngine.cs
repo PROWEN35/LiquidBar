@@ -180,10 +180,12 @@ internal sealed class TaskbarEngine : IDisposable
         {
             await System.Threading.Tasks.Task.Delay(100);
             var tb = Native.FindWindow("Shell_TrayWnd", null);
+            if (i % 20 == 0) App.Log(new Exception($"dbg shot: bars={_glassBars.Count} has={_glassBars.ContainsKey(tb)} vis={(_glassBars.TryGetValue(tb, out var gg) && gg.IsVisible)} shown={IsShown(tb)}"));
             if (_glassBars.TryGetValue(tb, out var g) && g.IsVisible && IsShown(tb))
             {
                 await System.Threading.Tasks.Task.Delay(1500);   // let a few backdrop frames arrive
-                await g.ShotAsync(file);
+                try { await g.ShotAsync(file); App.Log(new Exception("dbg shot saved " + System.IO.File.Exists(file))); }
+                catch (Exception ex) { App.Log(ex); }
                 return;
             }
         }
@@ -198,7 +200,7 @@ internal sealed class TaskbarEngine : IDisposable
             g = new TaskbarGlass(tb);
             _glassBars[tb] = g;
         }
-        g.Sync(want, shape, radius);
+        g.Sync(want, shape, radius, SettingsStore.Current.PullLook);
     }
 
     private static bool Inside(Native.RECT r, Native.RECT m) =>

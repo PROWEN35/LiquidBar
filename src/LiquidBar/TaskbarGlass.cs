@@ -23,12 +23,13 @@ internal sealed class TaskbarGlass : Window
     private IntPtr _hwnd;
     private readonly Canvas _root = new();
     private readonly Image _img;
-    private readonly GlassEffect _glass;
+    private GlassEffect _glass;
     private readonly BackdropCapture _capture = new();
     private WriteableBitmap? _backdrop, _frost;
     private Native.RECT _rect;
     private double _scale = 1;
     private bool _have;
+    private PullLook _look = PullLook.Water;
 
     public static bool Available => LiquidGlass.Compile() != null;
 
@@ -65,7 +66,7 @@ internal sealed class TaskbarGlass : Window
     }
 
     /// <param name="shape">Island rectangles relative to the taskbar, physical px. Null = the whole bar.</param>
-    public void Sync(bool visible, IReadOnlyList<Rect>? shape, double radius)
+    public void Sync(bool visible, IReadOnlyList<Rect>? shape, double radius, PullLook look = PullLook.Water)
     {
         if (!visible || !Native.IsWindow(Target) || !Native.GetWindowRect(Target, out _rect) || _rect.Height < 8)
         {
@@ -85,11 +86,24 @@ internal sealed class TaskbarGlass : Window
         var rects = (shape ?? new List<Rect> { new(0, 0, _rect.Width, _rect.Height) })
             .Select(r => new Rect(r.X / _scale, r.Y / _scale, r.Width / _scale, r.Height / _scale)).Take(4).ToList();
         double rad = Math.Max(2, radius / _scale);
-        double minH = rects.Count > 0 ? rects.Min(r => r.Height) : h;
+        double minH = rects.Count > 0 ? rects.Max(r => r.Height) : h;   // the bar's height (ignore slivers)
+        if (look != _look)
+        {
+            // A fresh effect per material: swapping the shader on a live effect loses its textures.
+            _glass = new GlassEffect(LiquidGlass.Compile(look)!)
+            {
+                Frost = _frost != null ? new ImageBrush(_frost) { Stretch = Stretch.Fill } : new ImageBrush(new WriteableBitmap(1, 1, 96, 96, PixelFormats.Bgra32, null)),
+            };
+            _img.Effect = _glass;
+            _look = look;
+            if (_have) { _glass.Set(0, Canvas.GetLeft(_img), Canvas.GetTop(_img), _img.Width, _img.Height); }
+        }
+        // Glass has a thin bevel and a flat top; chrome and clouds are fully rounded (inflated) shapes.
+        double bevel = look == PullLook.Water ? Math.Min(10, minH / 2 - 1) : minH / 2 - 0.5;
         _glass.Set(1, 0, 0, 0, 0);                                         // no card: islands only
-        _glass.Set(2, rad, Math.Max(2, Math.Min(10, minH / 2 - 1)), 5, 16);  // radius, bevel, refraction, liquid merge
-        _glass.Set(3, 0, 1, 0.04, 0.55);                                   // glass look, opaque, light dim, some frost
-        _glass.Set(4, 0, _have ? 1 : 0, 0, 0);
+        _glass.Set(2, rad, Math.Max(2, bevel), 5, 16);                     // radius, bevel, refraction, liquid merge
+        _glass.Set(3, 0, 1, 0.04, 0.55);                                   // opaque, light dim, some frost
+        _glass.Set(4, GlassEffect.Now, _have ? 1 : 0, 1, 0);               // the material covers the islands
         for (int i = 0; i < 8; i++) _glass.Set(5 + i, 0, 0, 0, 0);
         for (int i = 0; i < 6; i++) _glass.Set(13 + i, 0, 0, 0, 0);
         for (int i = 0; i < 4; i++)
@@ -122,7 +136,7 @@ internal sealed class TaskbarGlass : Window
             Canvas.SetLeft(_img, x); Canvas.SetTop(_img, y); _img.Width = w; _img.Height = h;
             _glass.Set(0, x, y, w, h);
             _have = true;
-            _glass.Set(4, 0, 1, 0, 0);
+            _glass.Set(4, GlassEffect.Now, 1, 1, 0);
         }
         finally { _capture.Consumed(); }
     }

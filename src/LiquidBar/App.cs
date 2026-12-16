@@ -223,7 +223,8 @@ public static class App
 
         var tbShot = Environment.GetEnvironmentVariable("LIQUIDBAR_TASKBAR_SHOT");
         if (!string.IsNullOrEmpty(tbShot))
-            _app.Dispatcher.BeginInvoke(async () => await Engine.DebugTaskbarShotAsync(tbShot), DispatcherPriority.ApplicationIdle);
+            _app.Dispatcher.BeginInvoke(async () => await Engine.DebugTaskbarShotAsync(
+                System.IO.Path.Combine(SettingsStore.LocalDir, "taskbar-shot.png")), DispatcherPriority.Background);
 
         var pullFilm = Environment.GetEnvironmentVariable("LIQUIDBAR_PULL_FILM");
         if (!string.IsNullOrEmpty(pullFilm))
