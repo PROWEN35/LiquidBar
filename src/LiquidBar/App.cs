@@ -115,6 +115,9 @@ public static class App
         Widgets = new WidgetManager();
         Widgets.SyncBundled(!s.FirstRunDone);
         Widgets.SetAccent(TaskbarEngine.EffectiveTint(s));
+        Widgets.SetMaterial(s.PullLook);
+        Widgets.WatchDesktop();
+        Widgets.StartAudio();
 
         if (TapHelper.IsWindows11 && !s.Win11HelperAsked)
         {
@@ -296,6 +299,7 @@ public static class App
         SettingsStore.Save();
         Engine.Apply();
         Widgets.SetAccent(TaskbarEngine.EffectiveTint(SettingsStore.Current));
+        Widgets.SetMaterial(SettingsStore.Current.PullLook);
         _tray?.Refresh();
     }
 

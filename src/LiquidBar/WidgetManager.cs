@@ -444,6 +444,34 @@ public sealed class WidgetManager
         await Shot("3-merged", 0);
     }
 
+    /// <summary>The Material setting as widgets see it: html[data-material] = glass | chrome | cloud.</summary>
+    public static string Material { get; private set; } = "glass";
+
+    public void SetMaterial(PullLook look)
+    {
+        string m = look switch { PullLook.Chrome => "chrome", PullLook.Cloud => "cloud", _ => "glass" };
+        if (m == Material) return;
+        Material = m;
+        string json = JsonSerializer.Serialize(new { type = "theme", accent = Accent, material = m });
+        foreach (var w in _windows.Values) w.Post(json);
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _audioTimer;
+
+    /// <summary>Live output level for widgets that ask for "audio" (about 30 times a second).</summary>
+    public void StartAudio()
+    {
+        if (_audioTimer != null) return;
+        _audioTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+        _audioTimer.Tick += (_, _) =>
+        {
+            if (!AnyWants("audio")) return;
+            AudioVolume.TryGetPeaks(out var l, out var r);
+            Broadcast("audio", JsonSerializer.Serialize(new { type = "audio", l = Math.Round(l, 3), r = Math.Round(r, 3) }));
+        };
+        _audioTimer.Start();
+    }
+
     /// <summary>Accent colour shared with every widget as the CSS variable --lb-accent.</summary>
     public static string Accent { get; private set; } = "#9CC3FF";
 
@@ -471,6 +499,26 @@ public sealed class WidgetManager
             return $"#{L(r):X2}{L(g):X2}{L(b):X2}";
         }
         catch { return "#9CC3FF"; }
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _desktopTimer;
+    private bool _desktopFront;
+
+    /// <summary>Watch for the desktop coming to the front (Win+D, Show desktop) so widgets show on it.</summary>
+    public void WatchDesktop()
+    {
+        if (_desktopTimer != null) return;
+        _desktopTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _desktopTimer.Tick += (_, _) =>
+        {
+            var fg = Native.GetForegroundWindow();
+            string cls = fg == IntPtr.Zero ? "" : Native.ClassOf(fg);
+            bool desktop = cls is "Progman" or "WorkerW";
+            if (desktop == _desktopFront) return;
+            _desktopFront = desktop;
+            foreach (var w in _windows.Values) w.SetOverDesktop(desktop);
+        };
+        _desktopTimer.Start();
     }
 
     public bool AnyWants(string permission) => _windows.Values.Any(w => w.Manifest.Wants(permission));

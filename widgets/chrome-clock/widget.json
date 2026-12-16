@@ -1,0 +1,11 @@
+{
+  "id": "chrome-clock",
+  "name": "Liquid Clock",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "A big clock for your wallpaper in liquid chrome, glass or cloud, following the Material setting. Reflections flow across the digits and little stars twinkle.",
+  "entry": "index.html",
+  "width": 520,
+  "height": 230,
+  "permissions": []
+}

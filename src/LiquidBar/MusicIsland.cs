@@ -169,7 +169,7 @@ internal sealed class MusicIsland : Window
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
         ShowActivated = false;
-        Topmost = true;
+        Topmost = false;   // a normal window: apps you switch to go over it
         ResizeMode = ResizeMode.NoResize;
         Width = CanvasW;
         Height = CanvasH;
@@ -1125,8 +1125,9 @@ internal sealed class MusicIsland : Window
         _winX = x;
         _winY = y;
         if (_hwnd == IntPtr.Zero) return;
-        Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, (int)Math.Round(x), (int)Math.Round(y),
-            (int)Math.Round(CanvasW * _scale), (int)Math.Round(CanvasH * _scale), Native.SWP_NOACTIVATE);
+        // Move without changing z-order, so it never jumps back in front of the app you are using.
+        Native.SetWindowPos(_hwnd, IntPtr.Zero, (int)Math.Round(x), (int)Math.Round(y),
+            (int)Math.Round(CanvasW * _scale), (int)Math.Round(CanvasH * _scale), Native.SWP_NOACTIVATE | 0x0004 /* NOZORDER */);
         if (_glass == null && IsVisible && Visibility == Visibility.Visible)
         {
             _shadow ??= new IslandShadow(CanvasW, CanvasH);

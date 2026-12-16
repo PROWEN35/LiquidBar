@@ -99,7 +99,7 @@ internal sealed class WidgetWindow : Window
     {
         const int WM_WINDOWPOSCHANGING = 0x0046;
         const uint SWP_NOZORDER = 0x0004;
-        if (msg == WM_WINDOWPOSCHANGING && !_state.OnTop)
+        if (msg == WM_WINDOWPOSCHANGING && !_state.OnTop && !_overDesktop)
         {
             // Desktop widgets stay under every normal window.
             var pos = Marshal.PtrToStructure<WINDOWPOS>(lParam);
@@ -110,6 +110,20 @@ internal sealed class WidgetWindow : Window
             }
         }
         return IntPtr.Zero;
+    }
+
+    private bool _overDesktop;
+
+    /// <summary>
+    /// Pinned to the desktop: under every app normally, but when the desktop itself is in front
+    /// (Show desktop, Win+D, clicking the wallpaper) the widgets come forward over it.
+    /// </summary>
+    public void SetOverDesktop(bool over)
+    {
+        if (_state.OnTop || _hwnd == IntPtr.Zero || over == _overDesktop) return;
+        _overDesktop = over;
+        if (over) Native.SetWindowPos(_hwnd, IntPtr.Zero /* HWND_TOP */, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+        else SendToBottom();
     }
 
     private void SendToBottom() =>
@@ -172,6 +186,9 @@ internal sealed class WidgetWindow : Window
   const subs = {};
   const setAccent = a => document.documentElement && document.documentElement.style.setProperty('--lb-accent', a);
   setAccent(" + JsonSerializer.Serialize(WidgetManager.Accent) + @");
+  const setMaterial = m => document.documentElement && (document.documentElement.dataset.material = m);
+  setMaterial(" + JsonSerializer.Serialize(WidgetManager.Material) + @");
+  document.addEventListener('DOMContentLoaded', () => setMaterial(" + JsonSerializer.Serialize(WidgetManager.Material) + @"));
   document.addEventListener('DOMContentLoaded', () => setAccent(" + JsonSerializer.Serialize(WidgetManager.Accent) + @"));
   window.LiquidBar = {
     widgetId: " + id + @",
@@ -186,6 +203,7 @@ internal sealed class WidgetWindow : Window
   wv.addEventListener('message', e => {
     const m = e.data; if (!m || !m.type) return;
     if (m.type === 'theme' && m.accent) setAccent(m.accent);
+    if (m.type === 'theme' && m.material) setMaterial(m.material);
     (subs[m.type] || []).forEach(f => { try { f(m); } catch (err) { console.error(err); } });
   });
   document.addEventListener('mousedown', e => {

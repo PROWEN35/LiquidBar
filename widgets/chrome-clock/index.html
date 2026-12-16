@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  .wrap { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #time, #date {
+    font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-weight: 700; letter-spacing: -0.02em;
+    line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  #time { font-size: 132px; }
+  #date { font-size: 22px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; margin-top: 10px; }
+
+  /* ---- Liquid chrome: mirror bands that flow across the letters, a thin holographic sheen. */
+  html[data-material="chrome"] #time, html[data-material="chrome"] #date {
+    background:
+      linear-gradient(100deg, transparent 30%, rgba(255,140,220,.35) 42%, rgba(120,200,255,.35) 47%, transparent 56%),
+      linear-gradient(180deg, #ffffff 0%, #f2f4f8 18%, #8d96a3 36%, #1b1e24 49%, #0b0c0f 52%, #5e6672 64%, #dfe3ea 82%, #ffffff 100%);
+    background-size: 260% 100%, 100% 100%;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 0 1px rgba(255,255,255,.55)) drop-shadow(0 6px 18px rgba(0,0,0,.55));
+    animation: flow 7s ease-in-out infinite;
+  }
+  html[data-material="chrome"] #date { filter: drop-shadow(0 2px 8px rgba(0,0,0,.6)); }
+
+  /* ---- Glass: clear, frosted-looking letters with a bright rim. */
+  html[data-material="glass"] #time, html[data-material="glass"] #date {
+    color: rgba(255,255,255,.22);
+    -webkit-text-stroke: 1.5px rgba(255,255,255,.85);
+    text-shadow: 0 1px 0 rgba(255,255,255,.6), 0 8px 30px rgba(0,0,0,.35), 0 0 24px rgba(180,210,255,.35);
+  }
+  html[data-material="glass"] #date { -webkit-text-stroke: 0.6px rgba(255,255,255,.9); color: rgba(255,255,255,.75); }
+
+  /* ---- Cloud: soft white letters with grey undersides, slightly blurred like vapour. */
+  html[data-material="cloud"] #time, html[data-material="cloud"] #date {
+    background: linear-gradient(180deg, #ffffff 0%, #f4f5f7 45%, #b7bcc4 78%, #8a9099 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 0 6px rgba(255,255,255,.55)) drop-shadow(0 0 22px rgba(255,255,255,.35)) drop-shadow(0 10px 18px rgba(0,0,0,.35));
+  }
+
+  @keyframes flow { 0%, 100% { background-position: 100% 0, 0 0; } 50% { background-position: 0% 0, 0 0; } }
+
+  /* Four-pointed twinkling stars (chrome and glass). */
+  .star { position: absolute; width: 22px; height: 22px; pointer-events: none; opacity: 0; animation: twinkle 3.6s ease-in-out infinite; }
+  .star::before, .star::after {
+    content: ""; position: absolute; left: 50%; top: 50%; background: radial-gradient(closest-side, #fff, rgba(255,255,255,0));
+    transform: translate(-50%, -50%);
+  }
+  .star::before { width: 2px; height: 22px; }
+  .star::after { width: 22px; height: 2px; }
+  html[data-material="cloud"] .star { display: none; }
+  @keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(.4) rotate(0deg); } 45% { opacity: 1; transform: scale(1) rotate(20deg); } 60% { opacity: .2; } }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="time">--:--</div>
+    <div id="date"></div>
+  </div>
+  <span class="star" style="left: 14%; top: 18%; animation-delay: 0s"></span>
+  <span class="star" style="left: 79%; top: 26%; animation-delay: 1.3s"></span>
+  <span class="star" style="left: 58%; top: 70%; animation-delay: 2.4s"></span>
+<script>
+  // Default material before the host tells us (the host sets html[data-material]).
+  if (!document.documentElement.dataset.material) document.documentElement.dataset.material = 'chrome';
+  function tick() {
+    const d = new Date();
+    let h = d.getHours();
+    const twelve = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12;
+    if (twelve) h = h % 12 || 12;
+    document.getElementById('time').textContent = h + ':' + String(d.getMinutes()).padStart(2, '0');
+    document.getElementById('date').textContent = d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  }
+  tick();
+  setInterval(tick, 1000);
+</script>
+</body>
+</html>

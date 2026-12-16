@@ -1,0 +1,11 @@
+{
+  "id": "visualizer",
+  "name": "Music Visualizer",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "A mirrored bar visualizer that moves with whatever is playing, drawn in liquid chrome, glass or cloud to match the Material setting.",
+  "entry": "index.html",
+  "width": 560,
+  "height": 220,
+  "permissions": ["audio", "media"]
+}

@@ -1,0 +1,102 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #song {
+    position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; color: rgba(255,255,255,.85);
+    font: 600 13px "Segoe UI Variable Text", "Segoe UI", sans-serif; letter-spacing: .04em;
+    text-shadow: 0 2px 8px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 20px;
+    transition: opacity .4s ease;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="song"></div>
+<script>
+  // A mirrored bar visualizer. LiquidBar sends the output level (left/right peaks) ~30 times a
+  // second; a smooth "spectrum" is shaped from it (bass bars swing harder, highs flicker), so it
+  // moves with the music without needing raw audio.
+  const c = document.getElementById('c'), x = c.getContext('2d');
+  if (!document.documentElement.dataset.material) document.documentElement.dataset.material = 'chrome';
+  let W = 0, H = 0, dpr = 1;
+  function fit() { dpr = devicePixelRatio || 1; W = innerWidth; H = innerHeight; c.width = W * dpr; c.height = H * dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0); }
+  addEventListener('resize', fit); fit();
+
+  const N = 44;
+  const bars = new Float32Array(N), vel = new Float32Array(N);
+  let level = 0, target = 0, beat = 0, lastPeak = 0;
+  if (window.LiquidBar) {
+    LiquidBar.on('audio', m => {
+      const p = Math.max(m.l || 0, m.r || 0);
+      target = Math.pow(p, 0.6);
+      if (p - lastPeak > 0.12) beat = 1;          // a sudden jump reads as a beat
+      lastPeak = p;
+    });
+    LiquidBar.on('media', m => {
+      const s = document.getElementById('song');
+      s.textContent = m.active && m.title ? (m.title + (m.artist ? '  ·  ' + m.artist : '')) : '';
+      s.style.opacity = m.active && m.playing ? 1 : 0.35;
+    });
+  }
+
+  function noise(i, t) { return 0.5 + 0.25 * Math.sin(i * 1.7 + t * 3.1) + 0.25 * Math.sin(i * 0.53 - t * 4.7 + Math.sin(t + i)); }
+
+  function chromeFill(y0, y1) {
+    const g = x.createLinearGradient(0, y0, 0, y1);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.18, '#eef1f6'); g.addColorStop(0.38, '#7f8896');
+    g.addColorStop(0.5, '#15171c'); g.addColorStop(0.62, '#5c6470'); g.addColorStop(0.85, '#dfe3ea'); g.addColorStop(1, '#ffffff');
+    return g;
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    const t = now / 1000;
+    level += (target - level) * (target > level ? 0.5 : 0.12);
+    beat *= Math.pow(0.02, dt);
+    const mat = document.documentElement.dataset.material || 'chrome';
+
+    x.clearRect(0, 0, W, H);
+    const mid = H * 0.48, gap = 4, bw = (W - 40 - gap * (N - 1)) / N;
+    for (let i = 0; i < N; i++) {
+      const f = i / (N - 1);
+      const bass = Math.exp(-f * 2.2);                       // low bars react the most
+      const want = level * (0.25 + 0.75 * noise(i, t)) * (0.55 + 0.45 * bass) + beat * bass * 0.35;
+      // springy bars: snap up, fall back with a little bounce
+      vel[i] += ((want - bars[i]) * 260 - vel[i] * 18) * dt;
+      bars[i] = Math.max(0.02, bars[i] + vel[i] * dt);
+      const h = Math.min(mid - 8, 4 + bars[i] * (mid - 10));
+      const bx = 20 + i * (bw + gap);
+      const r = Math.min(bw / 2, 6);
+      x.save();
+      if (mat === 'chrome') {
+        x.fillStyle = chromeFill(mid - h, mid + h);
+        x.shadowColor = 'rgba(200,210,255,.35)'; x.shadowBlur = 10;
+      } else if (mat === 'cloud') {
+        const g = x.createLinearGradient(0, mid - h, 0, mid + h);
+        g.addColorStop(0, '#ffffff'); g.addColorStop(0.5, '#eceef2'); g.addColorStop(1, '#9aa1ab');
+        x.fillStyle = g; x.shadowColor = 'rgba(255,255,255,.7)'; x.shadowBlur = 16;
+      } else {
+        x.fillStyle = 'rgba(255,255,255,.22)'; x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = 1.2;
+        x.shadowColor = 'rgba(170,200,255,.45)'; x.shadowBlur = 12;
+      }
+      x.beginPath();
+      x.roundRect(bx, mid - h, bw, h * 2, r);
+      x.fill();
+      if (mat === 'glass') x.stroke();
+      // a bright specular streak down the left of each bar
+      x.shadowBlur = 0;
+      x.fillStyle = mat === 'cloud' ? 'rgba(255,255,255,.5)' : 'rgba(255,255,255,.65)';
+      x.fillRect(bx + bw * 0.22, mid - h + r, Math.max(1, bw * 0.12), Math.max(0, h * 2 - r * 2));
+      x.restore();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>
