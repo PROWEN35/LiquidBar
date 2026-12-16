@@ -124,21 +124,23 @@ float3 chrome(float2 p, float d, float3 N)
     // Classic chrome: bright sky above a sharp dark horizon, darker ground below. The horizon
     // bends with the surface, which is what makes chrome read as liquid metal.
     // Horizon through the middle, rolling along the bar like a liquid surface.
-    float u = -R.y * 1.3 + 0.04 + sin(R.x * 2.6 + t * 0.35) * 0.10
-            + sin(p.x * 0.031 + t * 0.45) * 0.16 + sin(p.x * 0.083 - t * 0.7) * 0.06;
-    float sky = lerp(0.62, 1.0, smoothstep(0.02, 0.7, u));
-    float ground = lerp(0.04, 0.42, smoothstep(-0.12, -1.1, u));
+    // Dark polished chrome: the bright sky only catches the upper rim, so white taskbar text
+    // and icons stay readable on the dark metal, with reflections rolling along the bar.
+    float u = -R.y * 1.3 - 0.95 + sin(R.x * 2.6 + t * 0.35) * 0.10
+            + sin(p.x * 0.031 + t * 0.45) * 0.14 + sin(p.x * 0.083 - t * 0.7) * 0.05;
+    float sky = lerp(0.70, 1.0, smoothstep(0.02, 0.5, u));
+    float ground = lerp(0.07, 0.30, smoothstep(-0.12, -1.3, u)) + 0.10 * pow(0.5 + 0.5 * sin(u * 9 + p.x * 0.02), 6);
     float horizon = smoothstep(-0.05, 0.035, u);            // 0 ground .. 1 sky, crisp
     float v = lerp(ground, sky, horizon);
     v *= 1 - 0.88 * exp(-pow((u + 0.005) / 0.028, 2));        // the thin dark horizon line
     v += exp(-pow((R.x - 0.55) / 0.06, 2)) * 0.6 * horizon;   // a tall strip light
-    v *= 1 - 0.55 * exp(-pow((u - 0.5 - 0.18 * sin(p.x * 0.019 + t * 0.3)) / 0.045, 2));   // a second, thinner reflection line
+    v += 0.22 * exp(-pow((u + 0.55 - 0.15 * sin(p.x * 0.019 + t * 0.3)) / 0.05, 2));   // a soft reflection line across the dark body
     float3 c = v * float3(0.93, 0.94, 1.0);
     c = lerp(c, tap(p + N.xy * 36), 0.12);                    // a hint of what is around it
     // Holographic thin-film sheen where light meets dark, like oil on polished silver.
-    float edgeBand = exp(-pow((u - 0.02) / 0.09, 2)) + pow(1 - saturate(N.z), 3) * 0.6;
+    float edgeBand = exp(-pow((u - 0.02) / 0.09, 2)) * (1 - pow(1 - saturate(N.z), 2));   // not on the steep corners
     float3 iri = 0.5 + 0.5 * cos(6.2832 * (u * 2.2 + R.x * 0.8 + float3(0, 0.33, 0.67)));
-    c = lerp(c, c * (0.45 + iri * 1.1), saturate(edgeBand) * 0.55);
+    c = lerp(c, c * (0.55 + iri * 0.9), saturate(edgeBand) * 0.4);
     float3 H = normalize(normalize(float3(-0.4, -0.8, 1)) + float3(0, 0, 1));
     c += pow(saturate(dot(N, H)), 300) * 2.5;
     c += smoothstep(1.2, 0.2, -d) * 0.35;                     // crisp lit edge
@@ -262,11 +264,14 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float ca = smoothstep(4, -6, dc);                  // soft, fluffy edge
     float b1 = billow(q + float2(0.0, -0.18));         // a step toward the light (up)
     float lit = saturate(0.55 + (bl - b1) * 1.8);      // lumps facing up catch the light
-    float under = smoothstep(-0.3, 0.9, N.y);          // lower half falls into shadow
+    // Like a cumulus photo: grey bodies, bright billowing tops catching the sun. Keeps white
+    // taskbar text and icons readable on top of it.
+    float topLight = smoothstep(0.25, -0.85, N.y);                 // the upper rim faces the light
+    float rimNear = smoothstep(-9, 1, dc);                          // close to the cloud's outline
     float det = fbm(p * 0.07 + t * 0.03);
-    float shade = saturate(0.97 - under * 0.42 - (1 - lit) * 0.20 + (det - 0.5) * 0.08);
-    float3 cl = lerp(float3(0.56, 0.60, 0.67), float3(1.0, 1.0, 1.0), shade);
-    cl += smoothstep(-5, 2, dc) * saturate(0.2 - N.y) * 0.10;   // bright, sunlit rim on top
+    float body = 0.34 + (lit - 0.5) * 0.30 + (det - 0.5) * 0.12;    // soft lumpy grey interior
+    float shade = saturate(body + topLight * rimNear * 0.62 + topLight * 0.12);
+    float3 cl = lerp(float3(0.13, 0.14, 0.16), float3(0.97, 0.97, 0.98), shade);
     outc = lerp(glass, cl, lookW);
     a = lerp(saturate(0.5 - d), ca, lookW) * alpha;
 #endif
