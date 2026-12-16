@@ -40,6 +40,10 @@ internal sealed class WindowPhysics : IDisposable
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
     [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
     [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr dst, int x, int y, int w, int h, IntPtr src, int sx, int sy, uint rop);
+    [DllImport("dwmapi.dll")] private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins m);
+    [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
+    [StructLayout(LayoutKind.Sequential)] private struct Margins { public int L, R, T, B; }
 
     private const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
     private const uint WINEVENT_OUTOFCONTEXT = 0, WINEVENT_SKIPOWNPROCESS = 2;
@@ -52,8 +56,63 @@ internal sealed class WindowPhysics : IDisposable
 
     public bool Enabled { get; set; } = true;
 
+    /// <summary>The overlay is made once (and warmed up) at startup, then reused: building a window and
+    /// the 3D pipeline at the moment you grab caused a ~200 ms hitch.</summary>
+    internal static Window? Overlay;
+    internal static IntPtr OverlayHwnd;
+
+    private static Window MakeOverlay()
+    {
+        var w = new Window
+        {
+            WindowStyle = WindowStyle.None, AllowsTransparency = false, Background = Brushes.Transparent,
+            ShowInTaskbar = false, ShowActivated = false, Topmost = true, ResizeMode = ResizeMode.NoResize,
+            Left = -32000, Top = -32000, Width = 10, Height = 10, IsHitTestVisible = false,
+        };
+        w.SourceInitialized += (_, _) =>
+        {
+            var h = new WindowInteropHelper(w).Handle;
+            var src = HwndSource.FromHwnd(h);
+            // Not a WPF "AllowsTransparency" window (that copies every frame back from the GPU):
+            // DWM composites the transparent pixels directly.
+            if (src?.CompositionTarget != null) src.CompositionTarget.BackgroundColor = Colors.Transparent;
+            var m = new Margins { L = -1, R = -1, T = -1, B = -1 };
+            DwmExtendFrameIntoClientArea(h, ref m);
+            long ex = (long)Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE);
+            Native.SetWindowLongPtr(h, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOOLWINDOW | Native.WS_EX_LAYERED | Native.WS_EX_NOACTIVATE));
+            SetLayeredWindowAttributes(h, 0, 255, 2 /* LWA_ALPHA */);   // layered only so clicks pass through
+            OverlayHwnd = h;
+        };
+        // Warm it up: show once with an empty 3D scene, then hide.
+        // with the same kind of textured mesh a drag uses, so the GPU sets that pipeline up now
+        var px = new WriteableBitmap(64, 64, 96, 96, PixelFormats.Bgra32, null);
+        var warmMesh = new MeshGeometry3D
+        {
+            Positions = new Point3DCollection { new(0, 0, 0), new(8, 0, 0), new(0, -8, 0), new(8, -8, 0) },
+            TextureCoordinates = new PointCollection { new(0, 0), new(1, 0), new(0, 1), new(1, 1) },
+            TriangleIndices = new Int32Collection { 0, 2, 1, 1, 2, 3 },
+        };
+        var warmBrush = new ImageBrush(px);
+        var warm = new Model3DGroup();
+        warm.Children.Add(new AmbientLight(Colors.White));
+        warm.Children.Add(new GeometryModel3D(warmMesh, new DiffuseMaterial(warmBrush)) { BackMaterial = new DiffuseMaterial(warmBrush) });
+        var vp = new Viewport3D
+        {
+            IsHitTestVisible = false, Width = 10, Height = 10,
+            Camera = new OrthographicCamera { Position = new Point3D(5, -5, 10), LookDirection = new Vector3D(0, 0, -1), UpDirection = new Vector3D(0, 1, 0), Width = 10 },
+        };
+        vp.Children.Add(new ModelVisual3D { Content = warm });
+        w.Content = vp;
+        w.Show();
+        var hide = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        hide.Tick += (_, _) => { hide.Stop(); w.Hide(); w.Content = null; };
+        hide.Start();
+        return w;
+    }
+
     public WindowPhysics()
     {
+        Application.Current?.Dispatcher.BeginInvoke(new Action(() => Overlay ??= MakeOverlay()), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         _proc = OnWinEvent;
         _hook = SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZESTART, IntPtr.Zero, _proc, 0, 0,
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
@@ -157,23 +216,18 @@ internal sealed class WindowPhysics : IDisposable
             vp.Camera = _camera;
             _vp = vp;
 
-            _overlay = new Window
-            {
-                WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
-                ShowInTaskbar = false, ShowActivated = false, Topmost = true, ResizeMode = ResizeMode.NoResize,
-                Left = -32000, Top = -32000, Width = 10, Height = 10, Content = vp, IsHitTestVisible = false,
-            };
-            _overlay.SourceInitialized += (_, _) =>
-            {
-                var h = new WindowInteropHelper(_overlay).Handle;
-                long ex = (long)Native.GetWindowLongPtr(h, Native.GWL_EXSTYLE);
-                Native.SetWindowLongPtr(h, Native.GWL_EXSTYLE, new IntPtr(ex | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOOLWINDOW | Native.WS_EX_LAYERED | Native.WS_EX_NOACTIVATE));
-                _hwnd = h;
-            };
+            _vx = (int)SystemParameters.VirtualScreenLeft; _vy = (int)SystemParameters.VirtualScreenTop;
+            Overlay ??= MakeOverlay();
+            _overlay = Overlay;
+            _overlay.Content = vp;
+            _hwnd = OverlayHwnd;
             UpdateArea();
         }
 
         private readonly OrthographicCamera _camera;
+        private readonly int _vx, _vy;
+        private bool _sized;
+        private int _frames, _worstAt; private double _sumDt, _maxDt; private bool _worstDragging;
         private readonly Viewport3D _vp;
         private IntPtr _hwnd;
 
@@ -200,7 +254,10 @@ internal sealed class WindowPhysics : IDisposable
             var old = SelectObject(mdc, bmp);
             try
             {
-                if (!PrintWindow(hwnd, mdc, 2 /* PW_RENDERFULLCONTENT */)) return null;
+                // The window is in front while you grab it, so copying its pixels off the screen is
+                // instant; PrintWindow (asks the app to redraw) is the slow fallback.
+                bool ok = BitBlt(mdc, 0, 0, w, h, sdc, win.Left, win.Top, 0x00CC0020 /* SRCCOPY */);
+                if (!ok && !PrintWindow(hwnd, mdc, 2 /* PW_RENDERFULLCONTENT */)) return null;
                 var full = Imaging.CreateBitmapSourceFromHBitmap(bmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
                 var crop = new Int32Rect(Math.Max(0, frame.Left - win.Left), Math.Max(0, frame.Top - win.Top),
                     Math.Min(frame.Width, w), Math.Min(frame.Height, h));
@@ -220,7 +277,10 @@ internal sealed class WindowPhysics : IDisposable
 
         private void Start()
         {
+            int vw = (int)SystemParameters.VirtualScreenWidth, vh = (int)SystemParameters.VirtualScreenHeight;
             _overlay.Show();
+            if (_hwnd == IntPtr.Zero) _hwnd = OverlayHwnd;
+            Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, _vx, _vy, vw, vh, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
             Place();
             // Hide the real window by moving it out of sight; it comes back where the sheet lands.
             Native.SetWindowPos(_target, IntPtr.Zero, -32000, -32000, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | 0x0004 /* NOZORDER */);
@@ -240,8 +300,10 @@ internal sealed class WindowPhysics : IDisposable
         {
             if (_finished) return;
             double now = _clock.Elapsed.TotalSeconds;
-            double dt = Math.Clamp(now - _last, 1 / 240.0, 1 / 30.0);
+            double raw = now - _last;
+            double dt = Math.Clamp(raw, 1 / 240.0, 1 / 30.0);
             _last = now;
+            _frames++; _sumDt += raw; if (raw > _maxDt) { _maxDt = raw; _worstAt = _frames; _worstDragging = _dragging; }
             try { Step(now, dt); }
             catch (Exception ex) { App.Log(ex); Finish(); }
         }
@@ -322,21 +384,18 @@ internal sealed class WindowPhysics : IDisposable
 
         private void Place()
         {
-            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
-            foreach (var q in _p) { minX = Math.Min(minX, q.X); minY = Math.Min(minY, q.Y); maxX = Math.Max(maxX, q.X); maxY = Math.Max(maxY, q.Y); }
-            double ox = Math.Floor(minX - Margin), oy = Math.Floor(minY - Margin);
-            int w = (int)Math.Ceiling(maxX - minX + 2 * Margin), h = (int)Math.Ceiling(maxY - minY + 2 * Margin);
-            if (_hwnd != IntPtr.Zero)
+            if (!_sized && _hwnd != IntPtr.Zero)
             {
                 _scale = VisualTreeHelper.GetDpi(_overlay).DpiScaleX;
-                Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, (int)ox, (int)oy, w, h, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
+                double wd = SystemParameters.VirtualScreenWidth / _scale, hd = SystemParameters.VirtualScreenHeight / _scale;
+                _vp.Width = wd; _vp.Height = hd;
+                _camera.Width = wd;
+                _camera.Position = new Point3D(wd / 2, -hd / 2, 10);
+                _sized = true;
             }
-            double s = _scale, wd = w / s, hd = h / s;
-            _vp.Width = wd; _vp.Height = hd;
-            _camera.Width = wd;
-            _camera.Position = new Point3D(wd / 2, -hd / 2, 10);
+            double s = _scale;
             var pts = new Point3DCollection(_p.Length);
-            foreach (var q in _p) pts.Add(new Point3D((q.X - ox) / s, -(q.Y - oy) / s, 0));
+            foreach (var q in _p) pts.Add(new Point3D((q.X - _vx) / s, -(q.Y - _vy) / s, 0));
             pts.Freeze();
             _mesh.Positions = pts;
         }
@@ -346,11 +405,13 @@ internal sealed class WindowPhysics : IDisposable
             if (_finished) return;
             _finished = true;
             CompositionTarget.Rendering -= Tick;
+            if (Environment.GetEnvironmentVariable("LIQUIDBAR_DEBUG_PHYSICS") == "1" && _frames > 0)
+                App.Log(new Exception($"dbg physics: {_frames} frames, avg {1000 * _sumDt / _frames:0.0} ms, worst {1000 * _maxDt:0.0} ms at frame {_worstAt} (dragging={_worstDragging})"));
             int x = (int)Math.Round(_body.X) - (_frame.Left - _winRect.Left);
             int y = (int)Math.Round(_body.Y) - (_frame.Top - _winRect.Top);
             Native.SetWindowPos(_target, IntPtr.Zero, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | 0x0004 /* NOZORDER */);
             SetForegroundWindow(_target);
-            _overlay.Dispatcher.BeginInvoke(new Action(() => _overlay.Close()), System.Windows.Threading.DispatcherPriority.Background);
+            _overlay.Dispatcher.BeginInvoke(new Action(() => { _overlay.Hide(); _overlay.Content = null; }), System.Windows.Threading.DispatcherPriority.Background);
             _done();
         }
 
@@ -361,7 +422,8 @@ internal sealed class WindowPhysics : IDisposable
             _finished = true;
             CompositionTarget.Rendering -= Tick;
             Native.SetWindowPos(_target, IntPtr.Zero, _winRect.Left, _winRect.Top, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | 0x0004);
-            _overlay.Close();
+            _overlay.Hide();
+            _overlay.Content = null;
             _done();
         }
     }
