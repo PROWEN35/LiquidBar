@@ -6,9 +6,9 @@
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
   #song {
-    position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; color: rgba(255,255,255,.85);
-    font: 600 13px "Segoe UI Variable Text", "Segoe UI", sans-serif; letter-spacing: .04em;
-    text-shadow: 0 2px 8px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 20px;
+    position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; color: rgba(255,255,255,.88);
+    font: 600 13px "Segoe UI Variable Text", "Segoe UI", sans-serif; letter-spacing: .05em;
+    text-shadow: 0 2px 10px rgba(0,0,0,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 24px;
     transition: opacity .4s ease;
   }
 </style>
@@ -16,25 +16,78 @@
 <body>
 <canvas id="c"></canvas>
 <div id="song"></div>
+<script src="materials.js"></script>
 <script>
-  // A mirrored bar visualizer. LiquidBar sends the output level (left/right peaks) ~30 times a
-  // second; a smooth "spectrum" is shaped from it (bass bars swing harder, highs flicker), so it
-  // moves with the music without needing raw audio.
-  const c = document.getElementById('c'), x = c.getContext('2d');
+  // Liquid visualizer: mirrored bars that are real rounded 3D shapes, melting into a liquid line
+  // through the middle (a smooth union), shaded as chrome, cloud or glass. LiquidBar sends the
+  // output level ~30 times a second; a spectrum-like motion is shaped from it.
+  const c = document.getElementById('c');
+  const gl = c.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false });
   if (!document.documentElement.dataset.material) document.documentElement.dataset.material = 'chrome';
-  let W = 0, H = 0, dpr = 1;
-  function fit() { dpr = devicePixelRatio || 1; W = innerWidth; H = innerHeight; c.width = W * dpr; c.height = H * dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0); }
+  const N = 36;
+
+  const vs = `#version 300 es
+  in vec2 a; void main() { gl_Position = vec4(a, 0, 1); }`;
+  const fs = `#version 300 es
+  precision highp float;
+  out vec4 O;
+  uniform vec2 uR;
+  uniform float uBars[${N}];
+  uniform float uMid, uW, uGap, uX0;
+  ${window.LB_MATERIALS_GLSL}
+  float smin(float a, float b, float k) { float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
+  float sdRound(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
+  float scene(vec2 p) {
+    float hw = uW * 0.5;
+    float d = sdRound(p - vec2(uR.x * 0.5, uMid), vec2(uR.x * 0.5 - uX0 + hw, 2.2), 2.2);   // the liquid line
+    // only bars near this pixel matter
+    float fi = (p.x - uX0) / (uW + uGap);
+    int i0 = int(clamp(floor(fi) - 1.0, 0.0, float(${N} - 1)));
+    for (int k = 0; k < 4; k++) {
+      int i = min(i0 + k, ${N} - 1);
+      float cx = uX0 + float(i) * (uW + uGap) + hw;
+      float h = uBars[i];
+      d = smin(d, sdRound(p - vec2(cx, uMid), vec2(hw, max(h, hw)), hw), 3.5);
+    }
+    return d;
+  }
+  void main() {
+    vec2 p = gl_FragCoord.xy;
+    float d = scene(p);
+    float bw = uW * 0.5 + 1.5;
+    if (d > 22.0) { O = vec4(0); return; }
+    float dx = scene(p + vec2(1, 0)) - d, dy = scene(p + vec2(0, 1)) - d;
+    float t = clamp(-d, 0.0, bw);
+    float hgt = sqrt(max(t * (2.0 * bw - t), 0.0));
+    float t2x = clamp(-(d + dx), 0.0, bw), t2y = clamp(-(d + dy), 0.0, bw);
+    vec2 g = vec2(sqrt(max(t2x * (2.0 * bw - t2x), 0.0)) - hgt, sqrt(max(t2y * (2.0 * bw - t2y), 0.0)) - hgt);
+    vec3 Nn = normalize(vec3(-g * 1.4, 1.0));
+    float cover = clamp(0.5 - d, 0.0, 1.0);
+    float glowSrc = exp(-max(d, 0.0) / 6.0);
+    O = material(p, Nn, d, cover, glowSrc, 0.05, 4.0);
+  }`;
+  function sh(t, s) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog); gl.useProgram(prog);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const U = n => gl.getUniformLocation(prog, n);
+  const uR = U('uR'), uBars = U('uBars'), uMid = U('uMid'), uW = U('uW'), uGap = U('uGap'), uX0 = U('uX0'), uT = U('uT'), uMat = U('uMat');
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  let dpr = 1;
+  function fit() { dpr = devicePixelRatio || 1; c.width = innerWidth * dpr; c.height = innerHeight * dpr; gl.viewport(0, 0, c.width, c.height); }
   addEventListener('resize', fit); fit();
 
-  const N = 44;
-  const bars = new Float32Array(N), vel = new Float32Array(N);
-  let level = 0, target = 0, beat = 0, lastPeak = 0;
+  const bars = new Float32Array(N), vel = new Float32Array(N), out = new Float32Array(N);
+  let level = 0, target = 0, beat = 0, lastPeak = 0, idle = 1;
   if (window.LiquidBar) {
     LiquidBar.on('audio', m => {
-      const p = Math.max(m.l || 0, m.r || 0);
-      target = Math.pow(p, 0.6);
-      if (p - lastPeak > 0.12) beat = 1;          // a sudden jump reads as a beat
-      lastPeak = p;
+      const pk = Math.max(m.l || 0, m.r || 0);
+      target = Math.pow(pk, 0.6);
+      if (pk - lastPeak > 0.12) beat = 1;
+      lastPeak = pk;
     });
     LiquidBar.on('media', m => {
       const s = document.getElementById('song');
@@ -42,15 +95,8 @@
       s.style.opacity = m.active && m.playing ? 1 : 0.35;
     });
   }
-
-  function noise(i, t) { return 0.5 + 0.25 * Math.sin(i * 1.7 + t * 3.1) + 0.25 * Math.sin(i * 0.53 - t * 4.7 + Math.sin(t + i)); }
-
-  function chromeFill(y0, y1) {
-    const g = x.createLinearGradient(0, y0, 0, y1);
-    g.addColorStop(0, '#ffffff'); g.addColorStop(0.18, '#eef1f6'); g.addColorStop(0.38, '#7f8896');
-    g.addColorStop(0.5, '#15171c'); g.addColorStop(0.62, '#5c6470'); g.addColorStop(0.85, '#dfe3ea'); g.addColorStop(1, '#ffffff');
-    return g;
-  }
+  const noise = (i, t) => 0.5 + 0.25 * Math.sin(i * 1.7 + t * 3.1) + 0.25 * Math.sin(i * 0.53 - t * 4.7 + Math.sin(t + i));
+  const matIndex = { glass: 0, chrome: 1, cloud: 2 };
 
   let last = performance.now();
   function frame(now) {
@@ -58,42 +104,24 @@
     const t = now / 1000;
     level += (target - level) * (target > level ? 0.5 : 0.12);
     beat *= Math.pow(0.02, dt);
-    const mat = document.documentElement.dataset.material || 'chrome';
-
-    x.clearRect(0, 0, W, H);
-    const mid = H * 0.48, gap = 4, bw = (W - 40 - gap * (N - 1)) / N;
+    idle += ((level < 0.02 ? 1 : 0) - idle) * Math.min(1, dt * 2);   // gentle breathing when silent
+    const W = c.width, H = c.height, mid = H * 0.53;
+    const x0 = 22 * dpr, gap = 5 * dpr, bw = (W - 2 * x0 - gap * (N - 1)) / N;
     for (let i = 0; i < N; i++) {
-      const f = i / (N - 1);
-      const bass = Math.exp(-f * 2.2);                       // low bars react the most
-      const want = level * (0.25 + 0.75 * noise(i, t)) * (0.55 + 0.45 * bass) + beat * bass * 0.35;
-      // springy bars: snap up, fall back with a little bounce
+      const f = i / (N - 1), bass = Math.exp(-f * 2.2);
+      const breathe = idle * 0.06 * (0.5 + 0.5 * Math.sin(t * 1.6 + i * 0.35));
+      const want = level * (0.25 + 0.75 * noise(i, t)) * (0.55 + 0.45 * bass) + beat * bass * 0.35 + breathe;
       vel[i] += ((want - bars[i]) * 260 - vel[i] * 18) * dt;
-      bars[i] = Math.max(0.02, bars[i] + vel[i] * dt);
-      const h = Math.min(mid - 8, 4 + bars[i] * (mid - 10));
-      const bx = 20 + i * (bw + gap);
-      const r = Math.min(bw / 2, 6);
-      x.save();
-      if (mat === 'chrome') {
-        x.fillStyle = chromeFill(mid - h, mid + h);
-        x.shadowColor = 'rgba(200,210,255,.35)'; x.shadowBlur = 10;
-      } else if (mat === 'cloud') {
-        const g = x.createLinearGradient(0, mid - h, 0, mid + h);
-        g.addColorStop(0, '#ffffff'); g.addColorStop(0.5, '#eceef2'); g.addColorStop(1, '#9aa1ab');
-        x.fillStyle = g; x.shadowColor = 'rgba(255,255,255,.7)'; x.shadowBlur = 16;
-      } else {
-        x.fillStyle = 'rgba(255,255,255,.22)'; x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = 1.2;
-        x.shadowColor = 'rgba(170,200,255,.45)'; x.shadowBlur = 12;
-      }
-      x.beginPath();
-      x.roundRect(bx, mid - h, bw, h * 2, r);
-      x.fill();
-      if (mat === 'glass') x.stroke();
-      // a bright specular streak down the left of each bar
-      x.shadowBlur = 0;
-      x.fillStyle = mat === 'cloud' ? 'rgba(255,255,255,.5)' : 'rgba(255,255,255,.65)';
-      x.fillRect(bx + bw * 0.22, mid - h + r, Math.max(1, bw * 0.12), Math.max(0, h * 2 - r * 2));
-      x.restore();
+      bars[i] = Math.max(0, bars[i] + vel[i] * dt);
+      out[i] = Math.min(mid - 26 * dpr, bars[i] * (mid - 28 * dpr));
     }
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(uR, W, H);
+    gl.uniform1fv(uBars, out);
+    gl.uniform1f(uMid, mid); gl.uniform1f(uW, bw); gl.uniform1f(uGap, gap); gl.uniform1f(uX0, x0);
+    gl.uniform1f(uT, t);
+    gl.uniform1i(uMat, matIndex[document.documentElement.dataset.material] ?? 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

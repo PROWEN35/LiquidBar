@@ -4,76 +4,122 @@
 <meta charset="utf-8">
 <style>
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
-  .wrap { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-  #time, #date {
-    font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-weight: 700; letter-spacing: -0.02em;
-    line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums;
-  }
-  #time { font-size: 132px; }
-  #date { font-size: 22px; font-weight: 600; letter-spacing: 0.32em; text-transform: uppercase; margin-top: 10px; }
-
-  /* ---- Liquid chrome: mirror bands that flow across the letters, a thin holographic sheen. */
-  html[data-material="chrome"] #time, html[data-material="chrome"] #date {
-    background:
-      linear-gradient(100deg, transparent 30%, rgba(255,140,220,.35) 42%, rgba(120,200,255,.35) 47%, transparent 56%),
-      linear-gradient(180deg, #ffffff 0%, #f2f4f8 18%, #8d96a3 36%, #1b1e24 49%, #0b0c0f 52%, #5e6672 64%, #dfe3ea 82%, #ffffff 100%);
-    background-size: 260% 100%, 100% 100%;
-    -webkit-background-clip: text; background-clip: text; color: transparent;
-    filter: drop-shadow(0 0 1px rgba(255,255,255,.55)) drop-shadow(0 6px 18px rgba(0,0,0,.55));
-    animation: flow 7s ease-in-out infinite;
-  }
-  html[data-material="chrome"] #date { filter: drop-shadow(0 2px 8px rgba(0,0,0,.6)); }
-
-  /* ---- Glass: clear, frosted-looking letters with a bright rim. */
-  html[data-material="glass"] #time, html[data-material="glass"] #date {
-    color: rgba(255,255,255,.22);
-    -webkit-text-stroke: 1.5px rgba(255,255,255,.85);
-    text-shadow: 0 1px 0 rgba(255,255,255,.6), 0 8px 30px rgba(0,0,0,.35), 0 0 24px rgba(180,210,255,.35);
-  }
-  html[data-material="glass"] #date { -webkit-text-stroke: 0.6px rgba(255,255,255,.9); color: rgba(255,255,255,.75); }
-
-  /* ---- Cloud: soft white letters with grey undersides, slightly blurred like vapour. */
-  html[data-material="cloud"] #time, html[data-material="cloud"] #date {
-    background: linear-gradient(180deg, #ffffff 0%, #f4f5f7 45%, #b7bcc4 78%, #8a9099 100%);
-    -webkit-background-clip: text; background-clip: text; color: transparent;
-    filter: drop-shadow(0 0 6px rgba(255,255,255,.55)) drop-shadow(0 0 22px rgba(255,255,255,.35)) drop-shadow(0 10px 18px rgba(0,0,0,.35));
-  }
-
-  @keyframes flow { 0%, 100% { background-position: 100% 0, 0 0; } 50% { background-position: 0% 0, 0 0; } }
-
-  /* Four-pointed twinkling stars (chrome and glass). */
-  .star { position: absolute; width: 22px; height: 22px; pointer-events: none; opacity: 0; animation: twinkle 3.6s ease-in-out infinite; }
-  .star::before, .star::after {
-    content: ""; position: absolute; left: 50%; top: 50%; background: radial-gradient(closest-side, #fff, rgba(255,255,255,0));
-    transform: translate(-50%, -50%);
-  }
-  .star::before { width: 2px; height: 22px; }
-  .star::after { width: 22px; height: 2px; }
-  html[data-material="cloud"] .star { display: none; }
-  @keyframes twinkle { 0%, 100% { opacity: 0; transform: scale(.4) rotate(0deg); } 45% { opacity: 1; transform: scale(1) rotate(20deg); } 60% { opacity: .2; } }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 </style>
 </head>
 <body>
-  <div class="wrap">
-    <div id="time">--:--</div>
-    <div id="date"></div>
-  </div>
-  <span class="star" style="left: 14%; top: 18%; animation-delay: 0s"></span>
-  <span class="star" style="left: 79%; top: 26%; animation-delay: 1.3s"></span>
-  <span class="star" style="left: 58%; top: 70%; animation-delay: 2.4s"></span>
+<canvas id="c"></canvas>
+<script src="materials.js"></script>
 <script>
-  // Default material before the host tells us (the host sets html[data-material]).
+  // Liquid Clock: the digits are drawn into a texture, blurred into a rounded "inflated" height
+  // field, and shaded as real 3D liquid chrome, cloud or glass (same materials as the taskbar).
+  const c = document.getElementById('c');
+  const gl = c.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false });
   if (!document.documentElement.dataset.material) document.documentElement.dataset.material = 'chrome';
-  function tick() {
+
+  const vs = `#version 300 es
+  in vec2 a; out vec2 v; void main() { v = a * 0.5 + 0.5; gl_Position = vec4(a, 0, 1); }`;
+  const fs = `#version 300 es
+  precision highp float;
+  in vec2 v; out vec4 O;
+  uniform sampler2D uMask, uHeight;
+  uniform vec2 uTexel;
+  ${window.LB_MATERIALS_GLSL}
+  float H(vec2 uv) { return texture(uHeight, uv).a; }
+  void main() {
+    vec2 uv = vec2(v.x, 1.0 - v.y);
+    float m = texture(uMask, uv).a;                 // crisp coverage
+    float h = H(uv);                                // rounded height
+    float hx = H(uv + vec2(uTexel.x, 0)) - H(uv - vec2(uTexel.x, 0));
+    float hy = H(uv - vec2(0, uTexel.y)) - H(uv + vec2(0, uTexel.y));   // y up
+    vec3 N = normalize(vec3(-hx * 9.0, -hy * 9.0, 1.0));
+    // A distance-like value: negative inside (deeper toward the middle of a stroke), and outside
+    // it grows from the edge using the blurred height as a proxy (0 near the letters, ~19 far away).
+    float d = m > 0.5 ? (0.5 - m) * 2.0 - h * 14.0 : 1.0 + (1.0 - clamp(h * 2.5, 0.0, 1.0)) * 18.0;
+    float glowSrc = smoothstep(0.0, 0.6, h) * (1.0 - m);
+    O = material(gl_FragCoord.xy, N, d, m, glowSrc, 0.035, 9.0);
+  }`;
+  function sh(t, s) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog); gl.useProgram(prog);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const U = n => gl.getUniformLocation(prog, n);
+  const uT = U('uT'), uMat = U('uMat'), uTexel = U('uTexel');
+  gl.uniform1i(U('uMask'), 0); gl.uniform1i(U('uHeight'), 1);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  const texMask = gl.createTexture(), texHeight = gl.createTexture();
+  function setupTex(t) {
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+  setupTex(texMask); setupTex(texHeight);
+
+  const mask = document.createElement('canvas'), height = document.createElement('canvas');
+  let W = 0, Hh = 0, dpr = 1, text = '';
+  function fit() {
+    dpr = devicePixelRatio || 1;
+    W = Math.round(innerWidth * dpr); Hh = Math.round(innerHeight * dpr);
+    c.width = W; c.height = Hh; gl.viewport(0, 0, W, Hh);
+    mask.width = height.width = W; mask.height = height.height = Hh;
+    text = '';
+  }
+  addEventListener('resize', fit); fit();
+
+  function draw(ctx, time, date, blur) {
+    ctx.clearRect(0, 0, W, Hh);
+    ctx.filter = blur ? `blur(${blur}px)` : 'none';
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    const big = Math.round(Hh * 0.56);
+    ctx.font = `900 ${big}px "Segoe UI Variable Display", "Segoe UI Black", "Segoe UI", sans-serif`;
+    ctx.fillText(time, W / 2, Hh * 0.66);
+    ctx.font = `700 ${Math.round(Hh * 0.10)}px "Segoe UI Variable Display", "Segoe UI", sans-serif`;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${Math.round(Hh * 0.025)}px`;
+    ctx.fillText(date.toUpperCase(), W / 2, Hh * 0.88);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  }
+
+  function rebuild(time, date) {
+    const mctx = mask.getContext('2d'), hctx = height.getContext('2d');
+    draw(mctx, time, date, 0);
+    // Height: several blurs stacked, so the middle of each stroke bulges like a balloon.
+    hctx.clearRect(0, 0, W, Hh);
+    hctx.globalAlpha = 0.5; draw(hctx, time, date, Math.round(Hh * 0.035));
+    hctx.globalCompositeOperation = 'lighter';
+    hctx.globalAlpha = 0.5; draw2(hctx, time, date, Math.round(Hh * 0.015));
+    hctx.globalCompositeOperation = 'source-over'; hctx.globalAlpha = 1;
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.bindTexture(gl.TEXTURE_2D, texMask); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mask);
+    gl.bindTexture(gl.TEXTURE_2D, texHeight); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, height);
+  }
+  // draw without clearing (for stacking blurs)
+  function draw2(ctx, time, date, blur) {
+    const keep = ctx.clearRect; ctx.clearRect = () => {}; draw(ctx, time, date, blur); ctx.clearRect = keep;
+  }
+
+  const matIndex = { glass: 0, chrome: 1, cloud: 2 };
+  function frame(now) {
     const d = new Date();
     let h = d.getHours();
-    const twelve = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12;
-    if (twelve) h = h % 12 || 12;
-    document.getElementById('time').textContent = h + ':' + String(d.getMinutes()).padStart(2, '0');
-    document.getElementById('date').textContent = d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+    if (new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12) h = h % 12 || 12;
+    const time = h + ':' + String(d.getMinutes()).padStart(2, '0');
+    const date = d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+    if (time + date !== text) { text = time + date; rebuild(time, date); }
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texMask);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texHeight);
+    gl.uniform2f(uTexel, 1.5 / W, 1.5 / Hh);
+    gl.uniform1f(uT, now / 1000);
+    gl.uniform1i(uMat, matIndex[document.documentElement.dataset.material] ?? 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    requestAnimationFrame(frame);
   }
-  tick();
-  setInterval(tick, 1000);
+  requestAnimationFrame(frame);
 </script>
 </body>
 </html>
