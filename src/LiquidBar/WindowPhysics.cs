@@ -45,13 +45,13 @@ internal sealed class WindowPhysics : IDisposable
     [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
     [StructLayout(LayoutKind.Sequential)] private struct Margins { public int L, R, T, B; }
 
-    private const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
+    private const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A, EVENT_SYSTEM_MINIMIZESTART = 0x0016, EVENT_SYSTEM_CAPTURESTART = 0x0008;
     private const uint WINEVENT_OUTOFCONTEXT = 0, WINEVENT_SKIPOWNPROCESS = 2;
     private const uint WM_NCHITTEST = 0x0084, WM_CANCELMODE = 0x001F, SMTO_ABORTIFHUNG = 0x0002;
     private const int HTCAPTION = 2;
 
     private readonly WinEventProc _proc;
-    private readonly IntPtr _hook;
+    private readonly IntPtr _hook, _minHook, _capHook;
     private readonly uint _ownPid = (uint)Environment.ProcessId;
 
     public bool Enabled { get; set; } = true;
@@ -116,15 +116,26 @@ internal sealed class WindowPhysics : IDisposable
         _proc = OnWinEvent;
         _hook = SetWinEventHook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZESTART, IntPtr.Zero, _proc, 0, 0,
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        _minHook = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, IntPtr.Zero, _proc, 0, 0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        // Pressing a minimize button captures the mouse; that's our cue to photograph the window
+        // while it's still on screen (by the time MINIMIZESTART arrives it has already shrunk).
+        _capHook = SetWinEventHook(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART, IntPtr.Zero, _proc, 0, 0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     }
 
     public void Dispose()
     {
         if (_hook != IntPtr.Zero) UnhookWinEvent(_hook);
+        if (_minHook != IntPtr.Zero) UnhookWinEvent(_minHook);
+        if (_capHook != IntPtr.Zero) UnhookWinEvent(_capHook);
         _drag?.Abort();
     }
 
     private Drag? _drag;
+
+    private static readonly bool DebugOn = Environment.GetEnvironmentVariable("LIQUIDBAR_DEBUG_PHYSICS") == "1";
+    private static void Dbg(string m) { if (DebugOn) App.Log(new Exception("dbg physics: " + m)); }
 
     private void OnWinEvent(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time)
     {
@@ -132,6 +143,29 @@ internal sealed class WindowPhysics : IDisposable
         {
             if (!Enabled || _drag != null || obj != 0 || hwnd == IntPtr.Zero) return;
             hwnd = GetAncestor(hwnd, 2 /* GA_ROOT */);
+            if (ev == EVENT_SYSTEM_CAPTURESTART)
+            {
+                if (Native.IsZoomed(hwnd) || IsIconic(hwnd) || !Native.IsWindowVisible(hwnd)) return;
+                if (!Native.GetWindowRect(hwnd, out var wr)) return;
+                GetCursorPos(out var cp);
+                // Caption buttons sit in the top-right corner. (WM_NCHITTEST can't be trusted here:
+                // Windows 11 draws its own, wider buttons than the classic hit test reports.)
+                if (cp.Y < wr.Top || cp.Y - wr.Top > 56 || cp.X > wr.Right || wr.Right - cp.X > 280) return;
+                GetWindowThreadProcessId(hwnd, out var cpid);
+                if (cpid == _ownPid) return;
+                Dbg($"capture prime hwnd={hwnd}");
+                Drag.Prime(hwnd);
+                return;
+            }
+            if (ev == EVENT_SYSTEM_MINIMIZESTART)
+            {
+                // Minimizing: the window drops to the taskbar and sinks into it.
+                GetWindowThreadProcessId(hwnd, out var mpid);
+                if (mpid == _ownPid) return;
+                _drag = Drag.BeginFall(hwnd, () => _drag = null);
+                Dbg($"minimize hwnd={hwnd} fall={_drag != null}");
+                return;
+            }
             if (Native.IsZoomed(hwnd) || IsIconic(hwnd) || !Native.IsWindowVisible(hwnd)) return;
             GetWindowThreadProcessId(hwnd, out var pid);
             if (pid == _ownPid) return;
@@ -170,8 +204,16 @@ internal sealed class WindowPhysics : IDisposable
         private Native.RECT _area;                     // work area the sheet falls in
         private double _scale = 1;
 
-        private Drag(IntPtr target, Native.RECT win, Native.RECT frame, BitmapSource snap, Native.POINT cursor, Action done)
+        private readonly bool _falling;               // minimize: fall to the taskbar and sink in
+        private double _sink = 1;                      // 1 full size .. 0 gone into the bar
+        private bool _landed;
+        private double _landedAt;
+        private ImageBrush? _brush;
+
+        private Drag(IntPtr target, Native.RECT win, Native.RECT frame, BitmapSource snap, Native.POINT cursor, Action done, bool falling = false)
         {
+            _falling = falling;
+            _dragging = !falling;
             _target = target; _winRect = win; _frame = frame; _done = done;
             _fw = frame.Width; _fh = frame.Height;
             _body = new Point(frame.Left, frame.Top);
@@ -206,6 +248,7 @@ internal sealed class WindowPhysics : IDisposable
             var brush = new ImageBrush(snap) { ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 1, 1) };
             brush.Viewport = new Rect(0, 0, 1, 1);
             brush.ViewportUnits = BrushMappingMode.RelativeToBoundingBox;
+            _brush = brush;
             var model = new GeometryModel3D(_mesh, new DiffuseMaterial(brush)) { BackMaterial = new DiffuseMaterial(brush) };
             var group = new Model3DGroup();
             group.Children.Add(new AmbientLight(Colors.White));
@@ -245,7 +288,32 @@ internal sealed class WindowPhysics : IDisposable
             return d;
         }
 
-        private static BitmapSource? Snapshot(IntPtr hwnd, Native.RECT win, Native.RECT frame)
+        /// <summary>Minimize: snapshot the window and let it fall to the taskbar.</summary>
+        private static (IntPtr hwnd, Native.RECT win, Native.RECT frame, BitmapSource snap, long at)? _primed;
+
+        /// <summary>The minimize button is down: photograph the window while it's still there.</summary>
+        public static void Prime(IntPtr hwnd)
+        {
+            if (!Native.GetWindowRect(hwnd, out var win)) return;
+            if (DwmGetWindowAttribute(hwnd, 9 /* EXTENDED_FRAME_BOUNDS */, out var frame, Marshal.SizeOf<Native.RECT>()) != 0) frame = win;
+            if (frame.Width < 40 || frame.Height < 40 || frame.Width > 6000 || frame.Height > 4000) return;
+            var snap = Snapshot(hwnd, win, frame);
+            if (snap != null) _primed = (hwnd, win, frame, snap, Environment.TickCount64);
+        }
+
+        public static Drag? BeginFall(IntPtr hwnd, Action done)
+        {
+            // Only the photo taken as the button went down is any good: the window has already shrunk.
+            var p = _primed; _primed = null;
+            if (p == null || p.Value.hwnd != hwnd || Environment.TickCount64 - p.Value.at > 4000) return null;
+            var (_, win, frame, snap, _) = p.Value;
+            var d = new Drag(hwnd, win, frame, snap, new Native.POINT(frame.Left + frame.Width / 2, frame.Top + 10), done, falling: true);
+            d._bodyV = new Vector(0, -260);    // a little hop, then down it goes
+            d.Start();
+            return d;
+        }
+
+        private static BitmapSource? Snapshot(IntPtr hwnd, Native.RECT win, Native.RECT frame, bool preferPrint = false)
         {
             int w = win.Width, h = win.Height;
             var sdc = GetDC(IntPtr.Zero);
@@ -256,8 +324,9 @@ internal sealed class WindowPhysics : IDisposable
             {
                 // The window is in front while you grab it, so copying its pixels off the screen is
                 // instant; PrintWindow (asks the app to redraw) is the slow fallback.
-                bool ok = BitBlt(mdc, 0, 0, w, h, sdc, win.Left, win.Top, 0x00CC0020 /* SRCCOPY */);
-                if (!ok && !PrintWindow(hwnd, mdc, 2 /* PW_RENDERFULLCONTENT */)) return null;
+                // (While minimizing, the window is already animating away, so ask it to draw itself.)
+                bool ok = preferPrint ? PrintWindow(hwnd, mdc, 2) : BitBlt(mdc, 0, 0, w, h, sdc, win.Left, win.Top, 0x00CC0020 /* SRCCOPY */);
+                if (!ok && !(preferPrint ? BitBlt(mdc, 0, 0, w, h, sdc, win.Left, win.Top, 0x00CC0020) : PrintWindow(hwnd, mdc, 2))) return null;
                 var full = Imaging.CreateBitmapSourceFromHBitmap(bmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
                 var crop = new Int32Rect(Math.Max(0, frame.Left - win.Left), Math.Max(0, frame.Top - win.Top),
                     Math.Min(frame.Width, w), Math.Min(frame.Height, h));
@@ -283,7 +352,9 @@ internal sealed class WindowPhysics : IDisposable
             Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, _vx, _vy, vw, vh, Native.SWP_NOACTIVATE | Native.SWP_SHOWWINDOW);
             Place();
             // Hide the real window by moving it out of sight; it comes back where the sheet lands.
-            Native.SetWindowPos(_target, IntPtr.Zero, -32000, -32000, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | 0x0004 /* NOZORDER */);
+            // (Minimizing windows are already on their way out.)
+            if (!_falling)
+                Native.SetWindowPos(_target, IntPtr.Zero, -32000, -32000, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | 0x0004 /* NOZORDER */);
             _last = _clock.Elapsed.TotalSeconds;
             CompositionTarget.Rendering += Tick;
         }
@@ -318,16 +389,12 @@ internal sealed class WindowPhysics : IDisposable
                 while (_history.Count > 2 && now - _history.Peek().t > 0.09) _history.Dequeue();
                 if ((GetAsyncKeyState(0x01) & 0x8000) == 0)
                 {
-                    // Let go: keep the hand's speed (a throw), then gravity takes over.
+                    // Let go: it stays right where you put it and the jelly settles.
                     _dragging = false;
-                    var first = _history.Peek();
-                    double span = Math.Max(0.016, now - first.t);
-                    _bodyV = new Vector((cur.X - first.p.X) / span, (cur.Y - first.p.Y) / span);
-                    if (_bodyV.Length > 4500) _bodyV *= 4500 / _bodyV.Length;
-                    UpdateArea();
+                    _bodyV = default;
                 }
             }
-            else
+            else if (_falling)
             {
                 UpdateArea();
                 _bodyV.Y += 3800 * dt;                                    // gravity
@@ -345,6 +412,13 @@ internal sealed class WindowPhysics : IDisposable
                 if (_body.Y < top) { _body.Y = top; _bodyV.Y = Math.Abs(_bodyV.Y) * 0.4; }
                 bool onFloor = _body.Y >= floor - 0.5 || floor < top;
                 if (onFloor && _bodyV.Y == 0) _bodyV.X *= Math.Pow(0.02, dt);   // slides to a stop
+                // Once it has hit the floor, it sinks into the taskbar and fades.
+                if (onFloor && !_landed) { _landed = true; _landedAt = now; }
+                if (_landed && now - _landedAt > 0.22)
+                {
+                    _sink = Math.Max(0, _sink - dt / 0.26);
+                    if (_brush != null) _brush.Opacity = Math.Sqrt(_sink);
+                }
             }
 
             // Jelly: every mesh point springs toward where the rigid window would put it; points far
@@ -353,6 +427,11 @@ internal sealed class WindowPhysics : IDisposable
             for (int n = 0; n < _p.Length; n++)
             {
                 var target = new Point(_body.X + _rest[n].X, _body.Y + _rest[n].Y);
+                if (_sink < 1)
+                {
+                    var anchor = new Point(_body.X + _fw / 2, _body.Y + _fh + 30);
+                    target = anchor + (target - anchor) * _sink;
+                }
                 double k = _dragging ? _k[n] : _k[n] * 1.3;
                 double c = 2 * Math.Sqrt(k) * 0.22;
                 var a = (target - _p[n]) * k - _v[n] * c;
@@ -364,7 +443,7 @@ internal sealed class WindowPhysics : IDisposable
 
             Place();
 
-            if (!_dragging && _bodyV.Length < 12 && maxDev < 1.2 && _body.Y >= _area.Bottom - _fh - 1) Finish();
+            if (_falling ? _sink <= 0.01 : !_dragging && maxDev < 1.0) Finish();
         }
 
         private void PinGrab()
@@ -407,10 +486,13 @@ internal sealed class WindowPhysics : IDisposable
             CompositionTarget.Rendering -= Tick;
             if (Environment.GetEnvironmentVariable("LIQUIDBAR_DEBUG_PHYSICS") == "1" && _frames > 0)
                 App.Log(new Exception($"dbg physics: {_frames} frames, avg {1000 * _sumDt / _frames:0.0} ms, worst {1000 * _maxDt:0.0} ms at frame {_worstAt} (dragging={_worstDragging})"));
-            int x = (int)Math.Round(_body.X) - (_frame.Left - _winRect.Left);
-            int y = (int)Math.Round(_body.Y) - (_frame.Top - _winRect.Top);
-            Native.SetWindowPos(_target, IntPtr.Zero, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | 0x0004 /* NOZORDER */);
-            SetForegroundWindow(_target);
+            if (!_falling)
+            {
+                int x = (int)Math.Round(_body.X) - (_frame.Left - _winRect.Left);
+                int y = (int)Math.Round(_body.Y) - (_frame.Top - _winRect.Top);
+                Native.SetWindowPos(_target, IntPtr.Zero, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | 0x0004 /* NOZORDER */);
+                SetForegroundWindow(_target);
+            }
             _overlay.Dispatcher.BeginInvoke(new Action(() => { _overlay.Hide(); _overlay.Content = null; }), System.Windows.Threading.DispatcherPriority.Background);
             _done();
         }
