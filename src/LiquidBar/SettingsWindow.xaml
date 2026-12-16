@@ -492,8 +492,18 @@
               <TextBlock Style="{StaticResource RowIcon}" Text="&#xE7C4;"/>
               <CheckBox x:Name="PhysicsBox" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="Option_Click"/>
               <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                <TextBlock Style="{StaticResource RowTitle}" Text="Wobbly windows with gravity"/>
-                <TextBlock Style="{StaticResource RowDesc}" Text="Windows wobble like jelly while you drag them by the title bar, and fall to the bottom of the screen when you let go or throw them."/>
+                <TextBlock Style="{StaticResource RowTitle}" Text="Wobbly windows"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="Windows wobble like jelly while you drag them by the title bar and settle where you let go. Pressing minimize drops them into the taskbar."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE70D;"/>
+              <CheckBox x:Name="AutoHideBox" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="Option_Click"/>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Auto-hide the taskbar"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="The bar comes up when the mouse reaches the bottom of the screen and slides away as soon as it leaves. Turns on Windows auto-hide; turning this off or quitting LiquidBar puts it back."/>
               </StackPanel>
             </DockPanel>
           </Border>

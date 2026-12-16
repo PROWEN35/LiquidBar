@@ -143,6 +143,7 @@ public partial class SettingsWindow : Window
         MaxBox.IsChecked = s.SolidWhenMaximized;
         IslandBox.IsChecked = s.MusicIsland;
         PhysicsBox.IsChecked = s.WindowPhysics;
+        AutoHideBox.IsChecked = s.AutoHideTaskbar;
         MatchBox.IsChecked = s.MatchWallpaper;
         HelperBox.IsChecked = s.Win11Helper;
         HelperRow.Visibility = TapHelper.IsWindows11 ? Visibility.Visible : Visibility.Collapsed;
@@ -266,6 +267,7 @@ public partial class SettingsWindow : Window
         s.SolidWhenMaximized = MaxBox.IsChecked == true;
         s.MusicIsland = IslandBox.IsChecked == true;
         s.WindowPhysics = PhysicsBox.IsChecked == true;
+        s.AutoHideTaskbar = AutoHideBox.IsChecked == true;
         s.MatchWallpaper = MatchBox.IsChecked == true;
         bool helperWas = s.Win11Helper;
         s.Win11Helper = HelperBox.IsChecked == true;

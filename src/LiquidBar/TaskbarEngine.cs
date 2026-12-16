@@ -71,6 +71,7 @@ internal sealed class TaskbarEngine : IDisposable
     }
 
     private readonly DispatcherTimer _autoHideTimer;
+    private readonly SnappyAutoHide _snappy = new();
     private readonly Dictionary<IntPtr, Native.RECT> _homeMonitor = new();
     private readonly HashSet<IntPtr> _hiddenBars = new();
     private bool _autoHide;
@@ -243,6 +244,10 @@ internal sealed class TaskbarEngine : IDisposable
             }
 
             bool shown = IsShown(tb);
+            if (Native.GetWindowRect(tb, out var br) && HomeMonitor(tb, br) is Native.RECT home)
+            {
+                try { _snappy.Tick(tb, br, home, shown); } catch (Exception ex) { App.Log(ex); }
+            }
             if (!shown)
             {
                 if (_hiddenBars.Add(tb) && _overlays.TryGetValue(tb, out var o)) o.Sync(false, null, 0, default);

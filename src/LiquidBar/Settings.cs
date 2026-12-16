@@ -60,8 +60,12 @@ public sealed class AppSettings
     public BorderStyle Border { get; set; } = BorderStyle.Off;
     public bool MusicIsland { get; set; } = true;
     public PullLook PullLook { get; set; } = PullLook.Water;
-    /// <summary>Windows wobble while dragged and fall to the bottom of the screen when dropped.</summary>
+    /// <summary>Windows wobble while dragged; minimizing drops them into the taskbar.</summary>
     public bool WindowPhysics { get; set; } = true;
+    /// <summary>Turns Windows auto-hide on (and makes it quick to hide).</summary>
+    public bool AutoHideTaskbar { get; set; }
+    /// <summary>Windows' own auto-hide setting from before the switch changed it; null when untouched.</summary>
+    public bool? AutoHideRestore { get; set; }
     public bool MatchWallpaper { get; set; }
     public bool Win11Helper { get; set; }
     public bool Win11HelperAsked { get; set; }

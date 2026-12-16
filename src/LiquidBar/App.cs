@@ -109,6 +109,7 @@ public static class App
 
         Engine = new TaskbarEngine();
         Physics = new WindowPhysics { Enabled = s.WindowPhysics };
+        try { SnappyAutoHide.ApplySetting(); } catch (Exception ex) { Log(ex); }
         Engine.PrimaryTaskbarShownChanged += shown =>
         {
             _taskbarShown = shown;
@@ -304,11 +305,13 @@ public static class App
         Widgets.SetAccent(TaskbarEngine.EffectiveTint(SettingsStore.Current));
         Widgets.SetMaterial(SettingsStore.Current.PullLook);
         if (Physics != null) Physics.Enabled = SettingsStore.Current.WindowPhysics;
+        try { SnappyAutoHide.ApplySetting(); } catch (Exception ex) { Log(ex); }
         _tray?.Refresh();
     }
 
     public static void Exit()
     {
+        try { SnappyAutoHide.RestoreOriginal(); } catch (Exception ex) { Log(ex); }
         Engine.Restore();
         _app.Shutdown();
     }
