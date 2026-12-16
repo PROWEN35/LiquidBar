@@ -489,6 +489,16 @@
 
           <Border Style="{StaticResource Card}">
             <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE7C4;"/>
+              <CheckBox x:Name="PhysicsBox" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="Option_Click"/>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Wobbly windows with gravity"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="Windows wobble like jelly while you drag them by the title bar, and fall to the bottom of the screen when you let go or throw them."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
               <TextBlock Style="{StaticResource RowIcon}" Text="&#xE790;"/>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Style="{StaticResource Swatch}" Background="#FFFFFF" Tag="#FFFFFF" Click="Swatch_Click" ToolTip="White"/>

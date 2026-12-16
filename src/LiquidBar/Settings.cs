@@ -60,6 +60,8 @@ public sealed class AppSettings
     public BorderStyle Border { get; set; } = BorderStyle.Off;
     public bool MusicIsland { get; set; } = true;
     public PullLook PullLook { get; set; } = PullLook.Water;
+    /// <summary>Windows wobble while dragged and fall to the bottom of the screen when dropped.</summary>
+    public bool WindowPhysics { get; set; } = true;
     public bool MatchWallpaper { get; set; }
     public bool Win11Helper { get; set; }
     public bool Win11HelperAsked { get; set; }

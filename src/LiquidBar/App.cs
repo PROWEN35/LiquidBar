@@ -16,6 +16,7 @@ public static class App
     public const string RepoUrl = "https://github.com/PROWEN35/LiquidBar";
 
     internal static TaskbarEngine Engine { get; private set; } = null!;
+    internal static WindowPhysics? Physics { get; private set; }
     internal static WidgetManager Widgets { get; private set; } = null!;
     internal static MediaBridge Media { get; } = new();
 
@@ -107,6 +108,7 @@ public static class App
         var s = SettingsStore.Current;
 
         Engine = new TaskbarEngine();
+        Physics = new WindowPhysics { Enabled = s.WindowPhysics };
         Engine.PrimaryTaskbarShownChanged += shown =>
         {
             _taskbarShown = shown;
@@ -261,6 +263,7 @@ public static class App
 
         statsTimer.Stop();
         _island?.Shutdown();
+        Physics?.Dispose();
         Widgets.CloseAll();
         Engine.Dispose();
         _tray.Dispose();
@@ -300,6 +303,7 @@ public static class App
         Engine.Apply();
         Widgets.SetAccent(TaskbarEngine.EffectiveTint(SettingsStore.Current));
         Widgets.SetMaterial(SettingsStore.Current.PullLook);
+        if (Physics != null) Physics.Enabled = SettingsStore.Current.WindowPhysics;
         _tray?.Refresh();
     }
 
