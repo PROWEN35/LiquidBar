@@ -42,8 +42,23 @@ internal sealed class TopNotch : Window
     private static readonly FontFamily Text = new("Segoe UI Variable Text, Segoe UI");
 
     private const double CanvasW = 560, CanvasH = 400;
-    private const double IdleW = 136, IdleH = 30;
-    private const double CmpW = 260, CmpH = 34;
+    private const double IdleW = 136, IdleWideW = 196, IdleH = 30;
+    private const double CmpW = 320, CmpH = 36;
+    private const int Bars = 6;
+
+    // Extra life: weather on the resting pill, a scrolling title, a rim that pulses with the
+    // beat, blurred album art behind the open player, and a little swell as the pointer nears.
+    private readonly StackPanel _idleRow = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+    private readonly TextBlock _idleWx = new() { FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 4, 0) };
+    private readonly TextBlock _idleTemp = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.85 };
+    private readonly Canvas _marquee = new() { ClipToBounds = true, Height = 18, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _marqueeText = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold };
+    private double _marqueeX;
+    private readonly Border _beatRim = new() { IsHitTestVisible = false, BorderThickness = new Thickness(1.6, 0, 1.6, 1.6), Opacity = 0 };
+    private readonly Image _artGlow = new() { Stretch = Stretch.UniformToFill, IsHitTestVisible = false, Opacity = 0, Margin = new Thickness(-40) };
+    private double _beat;
+    private bool _near;
+    private DateTime _wxAskedAt = DateTime.MinValue;
     private const double ExpR = 30;
 
     private readonly Spring _w = new(IdleW, 300, 24), _h = new(IdleH, 210, 19), _r = new(IdleH / 2, 260, 26);
@@ -96,13 +111,13 @@ internal sealed class TopNotch : Window
     private readonly Border _cmpArt = new(), _expArt = new();
     private readonly TextBlock _title = new(), _artist = new(), _elapsed = new(), _remain = new();
     private readonly TextBlock _playGlyph = new();
-    private readonly Rectangle[] _cmpEq = new Rectangle[4];
+    private readonly Rectangle[] _cmpEq = new Rectangle[Bars];
     private readonly Canvas _wave = new() { Height = 22, Tag = "interactive" };
     private readonly Path _waveDone = new() { StrokeThickness = 3, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
     private readonly Line _waveRest = new() { StrokeThickness = 3, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
     private readonly Ellipse _knob = new() { Width = 12, Height = 12, Fill = Brushes.White };
     private readonly SolidColorBrush _accent = new(AlbumColors.Fallback);
-    private readonly double[] _bars = new double[4];
+    private readonly double[] _bars = new double[Bars];
     private double _wavePhase;
 
     // Glass
@@ -179,10 +194,12 @@ internal sealed class TopNotch : Window
         _clock.FontFamily = Display;
         _clock.FontSize = 13.5;
         _clock.FontWeight = FontWeights.SemiBold;
-        _clock.HorizontalAlignment = HorizontalAlignment.Center;
         _clock.VerticalAlignment = VerticalAlignment.Center;
         _clock.IsHitTestVisible = false;
-        _idle.Children.Add(_clock);
+        _idleRow.Children.Add(_clock);
+        _idleRow.Children.Add(_idleWx);
+        _idleRow.Children.Add(_idleTemp);
+        _idle.Children.Add(_idleRow);
         _micBadge.FontFamily = Icons;
         _idle.Children.Add(_micBadge);
         _idle.Width = IdleW; _idle.Height = IdleH;
@@ -199,12 +216,17 @@ internal sealed class TopNotch : Window
         _cmpArt.Margin = new Thickness(14, 0, 0, 0);
         _compact.Children.Add(_cmpArt);
         var eq = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
-        for (int i = 0; i < 4; i++)
+        eq.Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Colors.White, BlurRadius = 8, ShadowDepth = 0, Opacity = 0.55 };
+        for (int i = 0; i < Bars; i++)
         {
             _cmpEq[i] = new Rectangle { Width = 3, Height = 4, RadiusX = 1.5, RadiusY = 1.5, Fill = _accent, Margin = new Thickness(1.5, 0, 1.5, 0), VerticalAlignment = VerticalAlignment.Center };
             eq.Children.Add(_cmpEq[i]);
         }
         _compact.Children.Add(eq);
+        // Title and artist scroll between the art and the bars when they do not fit.
+        _marquee.Margin = new Thickness(48, 0, 70, 0);
+        _marquee.Children.Add(_marqueeText);
+        _compact.Children.Add(_marquee);
         _cmpEqPanel = eq;
         _callGlyph.FontFamily = Icons;
         _cmpCall.Children.Add(_callGlyph);
@@ -214,6 +236,10 @@ internal sealed class TopNotch : Window
         BuildExpanded();
 
         _content.Children.Add(_tint);
+        _artGlow.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 36, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
+        _content.Children.Add(_artGlow);
+        _beatRim.BorderBrush = _accent;
+        _content.Children.Add(_beatRim);
         _content.Children.Add(_idle);
         _content.Children.Add(_compact);
         _content.Children.Add(_expanded);
@@ -657,6 +683,28 @@ internal sealed class TopNotch : Window
         _lastCursor = new System.Drawing.Point(p.X, m.Top);
     }
 
+    private void ShowWeather()
+    {
+        var w = NotchWeather.Last;
+        if (w == null) return;
+        _idleWx.Text = w.Icon;
+        bool had = _idleTemp.Text.Length > 0;
+        _idleTemp.Text = $"{w.Temp:0}°";
+        if (!had && _state == State.Idle) SetState(State.Idle);
+    }
+
+    /// <summary>The pill swells a little as the pointer comes close, inviting a hover.</summary>
+    private void UpdateNear()
+    {
+        var p = System.Windows.Forms.Cursor.Position;
+        var m = PrimaryRect();
+        double cx = _winX + CanvasW * _scale / 2;
+        bool near = p.Y >= m.Top && p.Y <= m.Top + (_h.X + 70) * _scale && Math.Abs(p.X - cx) <= (_w.X / 2 + 90) * _scale;
+        if (near == _near) return;
+        _near = near;
+        if (_state is State.Idle or State.Compact) SetState(_state);
+    }
+
     private Native.RECT PrimaryRect()
     {
         var mon = Native.MonitorFromPoint(new Native.POINT(0, 0), 1);
@@ -689,6 +737,12 @@ internal sealed class TopNotch : Window
 
         Place();
         _clock.Text = DateTime.Now.ToString("t");
+        if ((DateTime.UtcNow - _wxAskedAt).TotalMinutes > 1)
+        {
+            _wxAskedAt = DateTime.UtcNow;
+            _ = NotchWeather.GetAsync().ContinueWith(_ => Dispatcher.BeginInvoke(ShowWeather));
+        }
+        UpdateNear();
         CatchAtEdge();
         WatchAudio();
 
@@ -716,6 +770,8 @@ internal sealed class TopNotch : Window
         {
             _title.Text = string.IsNullOrEmpty(m.Title) ? "Unknown" : m.Title;
             _artist.Text = m.Artist;
+            var line = string.IsNullOrEmpty(m.Artist) ? _title.Text : $"{_title.Text}  —  {m.Artist}";
+            if (_marqueeText.Text != line) { _marqueeText.Text = line; _marqueeX = 0; }
             _playing = m.Playing;
             _pos = m.Position; _dur = m.Duration; _posStamp = DateTime.UtcNow;
             _playGlyph.Text = m.Playing ? "" : "";
@@ -766,6 +822,7 @@ internal sealed class TopNotch : Window
             }
             catch { img = null; }
         }
+        _artGlow.Source = img;
         foreach (var b in new[] { _cmpArt, _expArt })
             b.Background = img != null ? new ImageBrush(img) { Stretch = Stretch.UniformToFill } : new LinearGradientBrush(Color.FromRgb(0x5A, 0x6C, 0xA8), Color.FromRgb(0x2A, 0x2F, 0x4A), 45);
         var c = AlbumColors.Vibrant(img);
@@ -829,8 +886,10 @@ internal sealed class TopNotch : Window
             State.Expanded => (ew, eh, ExpR),
             State.Compact => (CmpW, CmpH, CmpH / 2),
             State.Hud => (HudW, HudH, HudH / 2),
-            _ => (IdleW, IdleH, IdleH / 2),
+            _ => (_idleTemp.Text.Length > 0 ? IdleWideW : IdleW, IdleH, IdleH / 2),
         };
+        if (_near && s is State.Idle or State.Compact) { _w.Target += 20; _h.Target += 4; _r.Target += 2; }
+        _idle.Width = s == State.Idle ? _w.Target : _idle.Width;
         _idleO.Target = s == State.Idle ? 1 : 0;
         _cmpO.Target = s == State.Compact ? 1 : 0;
         _expO.Target = s == State.Expanded ? 1 : 0;
@@ -870,13 +929,23 @@ internal sealed class TopNotch : Window
     {
         double level = AudioVolume.TryGetPeaks(out var l, out var r) ? Math.Max(l, r) : 0;
         var t = Environment.TickCount64 / 1000.0;
-        for (int i = 0; i < 4; i++)
+        _beat += (Math.Clamp(Math.Pow(level, 0.8) * 1.3, 0, 1) - _beat) * Math.Min(1, dt * (level > _beat ? 18 : 5));
+        for (int i = 0; i < Bars; i++)
         {
             double jitter = 0.55 + 0.45 * Math.Abs(Math.Sin(t * (5.1 + i * 1.7) + i * 1.3));
             double target = Math.Clamp(Math.Pow(level, 0.6) * jitter, 0.08, 1);
             _bars[i] += (target - _bars[i]) * Math.Min(1, dt * (target > _bars[i] ? 22 : 9));
-            _cmpEq[i].Height = 4 + _bars[i] * 14;
+            _cmpEq[i].Height = 4 + _bars[i] * 16;
         }
+        // Scroll the title when it is wider than its slot.
+        double room = _marquee.ActualWidth, textW = _marqueeText.ActualWidth;
+        if (textW > room && room > 0)
+        {
+            _marqueeX -= dt * 28;
+            if (_marqueeX < -(textW + 40)) _marqueeX = room;
+        }
+        else _marqueeX = 0;
+        Canvas.SetLeft(_marqueeText, _marqueeX);
         if (_state == State.Expanded)
         {
             _wavePhase -= dt * 5;
@@ -904,6 +973,9 @@ internal sealed class TopNotch : Window
         _compact.Opacity = Math.Clamp(_cmpO.X, 0, 1);
         _expanded.Opacity = Math.Clamp(_expO.X, 0, 1);
         _hud.Opacity = Math.Clamp(_hudO.X, 0, 1);
+        _beatRim.CornerRadius = new CornerRadius(0, 0, r, r);
+        _beatRim.Opacity = _playing ? Math.Clamp(_beat, 0, 1) * (0.35 + 0.65 * Math.Clamp(_cmpO.X, 0, 1)) : 0;
+        _artGlow.Opacity = _page == 0 && _artGlow.Source != null ? Math.Clamp(_expO.X, 0, 1) * 0.42 : 0;
         _hud.Visibility = _hud.Opacity > 0.01 ? Visibility.Visible : Visibility.Hidden;
         _idle.Visibility = _idle.Opacity > 0.01 ? Visibility.Visible : Visibility.Hidden;
         _compact.Visibility = _compact.Opacity > 0.01 ? Visibility.Visible : Visibility.Hidden;

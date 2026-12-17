@@ -203,50 +203,14 @@ internal sealed class NotchDashboard
         _timerGlyph.Text = _runningSince != null ? "" : "";
     }
 
-    /// <summary>Same free services the weather widget uses: rough location from the IP, then Open-Meteo.</summary>
     private async Task LoadWeather()
     {
-        try
-        {
-            using var geo = JsonDocument.Parse(await Http.GetStringAsync("https://get.geojs.io/v1/ip/geo.json"));
-            var g = geo.RootElement;
-            string lat = g.GetProperty("latitude").GetString() ?? "0", lon = g.GetProperty("longitude").GetString() ?? "0";
-            string city = g.TryGetProperty("city", out var c) ? c.GetString() ?? "" : "";
-            bool metric = RegionInfo.CurrentRegion.IsMetric;
-            string url = $"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code,is_day" +
-                         $"&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto{(metric ? "" : "&temperature_unit=fahrenheit")}";
-            using var wx = JsonDocument.Parse(await Http.GetStringAsync(url));
-            var cur = wx.RootElement.GetProperty("current");
-            double temp = cur.GetProperty("temperature_2m").GetDouble();
-            int code = cur.GetProperty("weather_code").GetInt32();
-            bool day = cur.GetProperty("is_day").GetInt32() == 1;
-            var daily = wx.RootElement.GetProperty("daily");
-            double hi = daily.GetProperty("temperature_2m_max")[0].GetDouble(), lo = daily.GetProperty("temperature_2m_min")[0].GetDouble();
-            var (icon, text) = Describe(code, day);
-            _wIcon.Text = icon;
-            _wTemp.Text = $"{temp:0}°";
-            _wText.Text = text;
-            _wRange.Text = $"H {hi:0}°  L {lo:0}°";
-            _wPlace.Text = city;
-        }
-        catch (Exception)
-        {
-            _wText.Text = "Weather unavailable";
-            _weatherAt = DateTime.UtcNow.AddMinutes(-17);   // try again in a few minutes
-        }
+        var w = await NotchWeather.GetAsync();
+        if (w == null) { _wText.Text = "Weather unavailable"; _weatherAt = DateTime.UtcNow.AddMinutes(-17); return; }
+        _wIcon.Text = w.Icon;
+        _wTemp.Text = $"{w.Temp:0}°";
+        _wText.Text = w.Text;
+        _wRange.Text = $"H {w.Hi:0}°  L {w.Lo:0}°";
+        _wPlace.Text = w.City;
     }
-
-    private static (string Icon, string Text) Describe(int code, bool day) => code switch
-    {
-        0 => (day ? "☀" : "☾", "Clear"),
-        1 or 2 => (day ? "⛅" : "☁", code == 1 ? "Mostly clear" : "Partly cloudy"),
-        3 => ("☁", "Cloudy"),
-        45 or 48 => ("☁", "Fog"),
-        >= 51 and <= 67 => ("☂", code < 61 ? "Drizzle" : "Rain"),
-        >= 71 and <= 77 => ("❄", "Snow"),
-        >= 80 and <= 82 => ("☂", "Showers"),
-        85 or 86 => ("❄", "Snow showers"),
-        >= 95 => ("⚡", "Thunderstorm"),
-        _ => ("☁", "Weather"),
-    };
 }
