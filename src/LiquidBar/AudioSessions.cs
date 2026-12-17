@@ -132,6 +132,33 @@ internal static class AudioSessions
         return apps.Values.OrderByDescending(a => a.Key == "system" ? -1 : a.Peak).ThenBy(a => a.Name).ToList();
     }
 
+    /// <summary>Apps (other than <paramref name="ownPid"/>) recording from the default microphone right now.</summary>
+    public static List<string> ActiveCapture(uint ownPid)
+    {
+        var apps = new List<string>();
+        try
+        {
+            var enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"))!)!;
+            if (enumerator.GetDefaultAudioEndpoint(1 /* capture */, 0, out var device) != 0) return apps;
+            var iid = typeof(IAudioSessionManager2).GUID;
+            device.Activate(ref iid, 23, IntPtr.Zero, out var obj);
+            ((IAudioSessionManager2)obj).GetSessionEnumerator(out var sessions);
+            sessions.GetCount(out int count);
+            for (int i = 0; i < count; i++)
+            {
+                sessions.GetSession(i, out var s);
+                if (s is not IAudioSessionControl2 control) continue;
+                control.GetState(out int state);
+                control.GetProcessId(out uint pid);
+                if (state != 1 || pid == 0 || pid == ownPid) continue;
+                var (_, name, _) = Describe(pid);
+                if (name != "" && !apps.Contains(name)) apps.Add(name);
+            }
+        }
+        catch { }
+        return apps;
+    }
+
     public static void SetVolume(AudioApp app, float level)
     {
         var ctx = Guid.Empty;

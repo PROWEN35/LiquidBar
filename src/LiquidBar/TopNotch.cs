@@ -34,7 +34,8 @@ internal sealed class TopNotch : Window
         }
     }
 
-    private enum State { Idle, Compact, Expanded }
+    private enum State { Idle, Compact, Expanded, Hud }
+    private const double HudW = 300, HudH = 40;
 
     private static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     private static readonly FontFamily Display = new("Segoe UI Variable Display, Segoe UI");
@@ -46,7 +47,31 @@ internal sealed class TopNotch : Window
     private const double ExpR = 30;
 
     private readonly Spring _w = new(IdleW, 300, 24), _h = new(IdleH, 210, 19), _r = new(IdleH / 2, 260, 26);
-    private readonly Spring _idleO = new(1, 420, 40), _cmpO = new(0, 420, 40), _expO = new(0, 260, 30);
+    private readonly Spring _idleO = new(1, 420, 40), _cmpO = new(0, 420, 40), _expO = new(0, 260, 30), _hudO = new(0, 420, 40);
+
+    // Pop-ups (volume, microphone) shown briefly in the island.
+    private readonly Grid _hud = new() { IsHitTestVisible = false };
+    private readonly TextBlock _hudGlyph = new(), _hudText = new();
+    private readonly Border _hudTrack = new(), _hudFill = new();
+    private readonly DispatcherTimer _hudTimer = new() { Interval = TimeSpan.FromMilliseconds(1600) };
+    private float _lastVol = -1; private bool _lastMuted;
+    private DateTime _volCheckedAt = DateTime.MinValue, _callCheckedAt = DateTime.MinValue;
+
+    // Microphone: Ctrl+Alt+M mutes it; an app recording from it counts as a call.
+    private const int HotkeyId = 0x4C42;
+    private bool _micMuted;
+    private readonly TextBlock _micBadge = new() { Text = "\uEC54", Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x5E, 0x5E)), FontSize = 12, Margin = new Thickness(14, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+    private List<string> _callApps = new();
+    private DateTime _callSince;
+    private readonly StackPanel _cmpCall = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _callText = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _callGlyph = new() { Text = "\uE720", FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x5A, 0xD1, 0x9A)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+    private StackPanel? _cmpEqPanel;
+
+    // Lyrics
+    private readonly TextBlock _lyric = new() { FontSize = 12.5, Opacity = 0.9, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 8, 0, 0), Height = 18 };
+    private List<Lyrics.Line>? _lyrics;
+    private string _lyricsKey = "";
 
     private readonly Canvas _root = new() { Width = CanvasW, Height = CanvasH };
     private readonly Border _card = new();          // hit area + fallback fill, sized to the island
@@ -158,6 +183,8 @@ internal sealed class TopNotch : Window
         _clock.VerticalAlignment = VerticalAlignment.Center;
         _clock.IsHitTestVisible = false;
         _idle.Children.Add(_clock);
+        _micBadge.FontFamily = Icons;
+        _idle.Children.Add(_micBadge);
         _idle.Width = IdleW; _idle.Height = IdleH;
         _idle.HorizontalAlignment = HorizontalAlignment.Center;
         _idle.VerticalAlignment = VerticalAlignment.Top;
@@ -178,6 +205,11 @@ internal sealed class TopNotch : Window
             eq.Children.Add(_cmpEq[i]);
         }
         _compact.Children.Add(eq);
+        _cmpEqPanel = eq;
+        _callGlyph.FontFamily = Icons;
+        _cmpCall.Children.Add(_callGlyph);
+        _cmpCall.Children.Add(_callText);
+        _compact.Children.Add(_cmpCall);
 
         BuildExpanded();
 
@@ -185,6 +217,8 @@ internal sealed class TopNotch : Window
         _content.Children.Add(_idle);
         _content.Children.Add(_compact);
         _content.Children.Add(_expanded);
+        BuildHud();
+        _content.Children.Add(_hud);
     }
 
     private void BuildExpanded()
@@ -208,7 +242,7 @@ internal sealed class TopNotch : Window
         Grid.SetRow(_pageHost, 1);
         stack.Children.Add(_pageHost);
 
-        _pages.Add(new NotchPage { Glyph = "\uE8D6", Name = "Music", View = BuildMusic(), Height = () => 104 });
+        _pages.Add(new NotchPage { Glyph = "\uE8D6", Name = "Music", View = BuildMusic(), Height = () => _lyrics != null ? 130 : 104 });
         _pages.Add(new NotchDashboard(_accent).Page);
         _pages.Add(_clipboard.Page);
         _shelfIndex = _pages.Count;
@@ -234,6 +268,92 @@ internal sealed class TopNotch : Window
             _tabRow.Children.Add(tab);
         }
         ShowPage(0, quiet: true);
+    }
+
+    private void BuildHud()
+    {
+        _hud.Width = HudW; _hud.Height = HudH;
+        _hud.HorizontalAlignment = HorizontalAlignment.Center;
+        _hud.VerticalAlignment = VerticalAlignment.Top;
+        var row = new DockPanel { Margin = new Thickness(16, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center };
+        _hudGlyph.FontFamily = Icons; _hudGlyph.FontSize = 15; _hudGlyph.Width = 22; _hudGlyph.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(_hudGlyph, Dock.Left);
+        row.Children.Add(_hudGlyph);
+        _hudText.FontSize = 12.5; _hudText.FontWeight = FontWeights.SemiBold; _hudText.VerticalAlignment = VerticalAlignment.Center; _hudText.Margin = new Thickness(6, 0, 12, 0);
+        DockPanel.SetDock(_hudText, Dock.Left);
+        row.Children.Add(_hudText);
+        var bar = new Grid { Height = 6, VerticalAlignment = VerticalAlignment.Center };
+        _hudTrack.CornerRadius = new CornerRadius(3); _hudTrack.Background = new SolidColorBrush(Color.FromArgb(0x40, 255, 255, 255));
+        _hudFill.CornerRadius = new CornerRadius(3); _hudFill.Background = Brushes.White;
+        _hudFill.RenderTransformOrigin = new Point(0, 0.5); _hudFill.RenderTransform = new ScaleTransform(1, 1);
+        bar.Children.Add(_hudTrack); bar.Children.Add(_hudFill);
+        row.Children.Add(bar);
+        _hud.Children.Add(row);
+        _hudTimer.Tick += (_, _) => { _hudTimer.Stop(); if (_state == State.Hud) SetState(RestState()); };
+    }
+
+    /// <summary>Flash a short message (volume, microphone) in the island, unless it is open.</summary>
+    private void ShowHud(string glyph, string text, double? fraction, Color? color = null)
+    {
+        if (_state == State.Expanded || _hidden) return;
+        _hudGlyph.Text = glyph;
+        _hudGlyph.Foreground = color is Color c ? new SolidColorBrush(c) : Brushes.White;
+        _hudText.Text = text;
+        _hudTrack.Visibility = _hudFill.Visibility = fraction == null ? Visibility.Collapsed : Visibility.Visible;
+        if (fraction is double f) ((ScaleTransform)_hudFill.RenderTransform).ScaleX = Math.Clamp(f, 0.02, 1);
+        if (_state != State.Hud) SetState(State.Hud);
+        _hudTimer.Stop(); _hudTimer.Start();
+    }
+
+    /// <summary>Volume changes and calls, checked a few times a second.</summary>
+    private void WatchAudio()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _volCheckedAt).TotalMilliseconds >= 120)
+        {
+            _volCheckedAt = now;
+            if (AudioVolume.Peek(out var level, out var muted))
+            {
+                bool changed = _lastVol >= 0 && (Math.Abs(level - _lastVol) > 0.004 || muted != _lastMuted);
+                _lastVol = level; _lastMuted = muted;
+                if (changed)
+                {
+                    string g = muted || level == 0 ? "\uE74F" : level < 0.34 ? "\uE993" : level < 0.67 ? "\uE994" : "\uE995";
+                    ShowHud(g, muted ? "Muted" : $"{Math.Round(level * 100)}%", muted ? 0 : level);
+                }
+            }
+        }
+        if ((now - _callCheckedAt).TotalMilliseconds >= 1000)
+        {
+            _callCheckedAt = now;
+            var apps = AudioSessions.ActiveCapture((uint)Environment.ProcessId);
+            bool was = _callApps.Count > 0, isOn = apps.Count > 0;
+            if (isOn && !was) _callSince = now;
+            _callApps = apps;
+            _micMuted = AudioVolume.GetMicMute();
+            _micBadge.Visibility = _micMuted ? Visibility.Visible : Visibility.Collapsed;
+            if (isOn != was && _state != State.Expanded && _state != State.Hud) SetState(RestState());
+        }
+        bool call = _callApps.Count > 0;
+        _cmpCall.Visibility = call ? Visibility.Visible : Visibility.Collapsed;
+        _cmpArt.Visibility = call ? Visibility.Collapsed : Visibility.Visible;
+        if (_cmpEqPanel != null) _cmpEqPanel.Visibility = call ? Visibility.Collapsed : Visibility.Visible;
+        if (call)
+        {
+            _callGlyph.Text = _micMuted ? "\uEC54" : "\uE720";
+            _callGlyph.Foreground = new SolidColorBrush(_micMuted ? Color.FromRgb(0xFF, 0x5E, 0x5E) : Color.FromRgb(0x5A, 0xD1, 0x9A));
+            _callText.Text = $"{_callApps[0]}  ·  {Fmt((now - _callSince).TotalSeconds)}";
+        }
+    }
+
+    private void ToggleMic()
+    {
+        bool mute = !AudioVolume.GetMicMute();
+        if (!AudioVolume.SetMicMute(mute)) { ShowHud("\uE720", "No microphone", null); return; }
+        _micMuted = mute;
+        _micBadge.Visibility = mute ? Visibility.Visible : Visibility.Collapsed;
+        ShowHud(mute ? "\uEC54" : "\uE720", mute ? "Microphone off" : "Microphone on", null,
+            mute ? Color.FromRgb(0xFF, 0x5E, 0x5E) : Color.FromRgb(0x5A, 0xD1, 0x9A));
     }
 
     private FrameworkElement BuildMusic()
@@ -287,6 +407,8 @@ internal sealed class TopNotch : Window
         };
         prog.Children.Add(_elapsed); prog.Children.Add(_wave); prog.Children.Add(_remain);
         music.Children.Add(prog);
+        _lyric.Foreground = _accent;
+        music.Children.Add(_lyric);
         return music;
     }
 
@@ -450,6 +572,9 @@ internal sealed class TopNotch : Window
         Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, new IntPtr(ex));
         HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
         AddClipboardFormatListener(_hwnd);
+        // Ctrl+Alt+M mutes the microphone in every app.
+        if (!RegisterHotKey(_hwnd, HotkeyId, 0x0002 | 0x0001 | 0x4000 /* CTRL | ALT | NOREPEAT */, 0x4D /* M */))
+            App.Log(new Exception("Ctrl+Alt+M is taken by another app; microphone hotkey unavailable"));
         Place();
         Kick();
     }
@@ -467,11 +592,14 @@ internal sealed class TopNotch : Window
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == 0x031D /* WM_CLIPBOARDUPDATE */) _clipboard.Changed();
+        if (msg == 0x0312 /* WM_HOTKEY */ && wParam.ToInt32() == HotkeyId) { ToggleMic(); handled = true; }
         return IntPtr.Zero;
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool AddClipboardFormatListener(IntPtr hwnd);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint mods, uint vk);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
     /// <summary>Top-centre of the main screen.</summary>
     private void Place()
@@ -562,6 +690,7 @@ internal sealed class TopNotch : Window
         Place();
         _clock.Text = DateTime.Now.ToString("t");
         CatchAtEdge();
+        WatchAudio();
 
         if (PointerOver())
         {
@@ -591,6 +720,7 @@ internal sealed class TopNotch : Window
             _pos = m.Position; _dur = m.Duration; _posStamp = DateTime.UtcNow;
             _playGlyph.Text = m.Playing ? "" : "";
             if (m.TrackKey != _artKey) { _artKey = m.TrackKey; SetArt(m.Thumbnail); }
+            if (m.TrackKey != _lyricsKey) LoadLyrics(m);
         }
         else
         {
@@ -605,7 +735,19 @@ internal sealed class TopNotch : Window
         Kick();
     }
 
-    private State RestState() => _media.Active && _media.Playing ? State.Compact : State.Idle;
+    private async void LoadLyrics(MediaInfo m)
+    {
+        _lyricsKey = m.TrackKey;
+        _lyrics = null;
+        _lyric.Text = "";
+        var lines = await Lyrics.GetAsync(m.Title, m.Artist, m.Duration);
+        if (_lyricsKey != m.TrackKey) return;   // the song changed meanwhile
+        _lyrics = lines;
+        if (_state == State.Expanded) SetState(State.Expanded);
+        Tick();
+    }
+
+    private State RestState() => _callApps.Count > 0 || (_media.Active && _media.Playing) ? State.Compact : State.Idle;
 
     private void SetArt(byte[]? bytes)
     {
@@ -645,6 +787,8 @@ internal sealed class TopNotch : Window
         _elapsed.Text = Fmt(pos);
         _remain.Text = _dur > 0 ? "-" + Fmt(_dur - pos) : "";
         DrawWave(_dur > 0 ? pos / _dur : 0);
+        _lyric.Text = _lyrics != null ? Lyrics.At(_lyrics, pos) : "";
+        _lyric.Visibility = _lyrics != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void DrawWave(double fraction)
@@ -684,11 +828,13 @@ internal sealed class TopNotch : Window
         {
             State.Expanded => (ew, eh, ExpR),
             State.Compact => (CmpW, CmpH, CmpH / 2),
+            State.Hud => (HudW, HudH, HudH / 2),
             _ => (IdleW, IdleH, IdleH / 2),
         };
         _idleO.Target = s == State.Idle ? 1 : 0;
         _cmpO.Target = s == State.Compact ? 1 : 0;
         _expO.Target = s == State.Expanded ? 1 : 0;
+        _hudO.Target = s == State.Hud ? 1 : 0;
         _expanded.IsHitTestVisible = s == State.Expanded;
         Kick();
     }
@@ -709,7 +855,7 @@ internal sealed class TopNotch : Window
         _lastRender = now;
 
         bool moving = false;
-        foreach (var sp in new[] { _w, _h, _r, _idleO, _cmpO, _expO }) moving |= sp.Step(dt);
+        foreach (var sp in new[] { _w, _h, _r, _idleO, _cmpO, _expO, _hudO }) moving |= sp.Step(dt);
         bool live = _playing && !_hidden;
         if (live) Meter(dt);
         Layout();
@@ -757,6 +903,8 @@ internal sealed class TopNotch : Window
         _idle.Opacity = Math.Clamp(_idleO.X, 0, 1);
         _compact.Opacity = Math.Clamp(_cmpO.X, 0, 1);
         _expanded.Opacity = Math.Clamp(_expO.X, 0, 1);
+        _hud.Opacity = Math.Clamp(_hudO.X, 0, 1);
+        _hud.Visibility = _hud.Opacity > 0.01 ? Visibility.Visible : Visibility.Hidden;
         _idle.Visibility = _idle.Opacity > 0.01 ? Visibility.Visible : Visibility.Hidden;
         _compact.Visibility = _compact.Opacity > 0.01 ? Visibility.Visible : Visibility.Hidden;
         _expanded.Visibility = _expanded.Opacity > 0.01 ? Visibility.Visible : Visibility.Hidden;
@@ -846,7 +994,7 @@ internal sealed class TopNotch : Window
 
     public void Shutdown()
     {
-        if (_hwnd != IntPtr.Zero) RemoveClipboardFormatListener(_hwnd);
+        if (_hwnd != IntPtr.Zero) { RemoveClipboardFormatListener(_hwnd); UnregisterHotKey(_hwnd, HotkeyId); }
         _poll.Stop();
         _collapse.Stop();
         if (_animating) CompositionTarget.Rendering -= OnRendering;

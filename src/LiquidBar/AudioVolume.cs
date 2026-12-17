@@ -49,12 +49,16 @@ internal static class AudioVolume
         int QueryHardwareSupport(out uint mask);
     }
 
-    private static T? Activate<T>() where T : class
+    /// <param name="flow">0 = playback, 1 = microphone.</param>
+    /// <param name="role">0 = console, 1 = multimedia, 2 = communications.</param>
+    private static T? Activate<T>(int flow = 0, int role = 1) where T : class
     {
         try
         {
-            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
-            if (enumerator.GetDefaultAudioEndpoint(0 /* eRender */, 1 /* eMultimedia */, out var device) != 0) return null;
+            // The enumerator is one shared COM object: create it untyped so every part of the app
+            // (this class, AudioSessions) shares the same wrapper and casts by interface.
+            var enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(typeof(MMDeviceEnumeratorCom).GUID)!)!;
+            if (enumerator.GetDefaultAudioEndpoint(flow, role, out var device) != 0) return null;
             var iid = typeof(T).GUID;
             device.Activate(ref iid, 23 /* CLSCTX_ALL */, IntPtr.Zero, out var obj);
             return obj as T;
@@ -140,5 +144,51 @@ internal static class AudioVolume
         if (ep == null) return;
         var ctx = Guid.Empty;
         ep.SetMute(mute, ref ctx);
+    }
+
+    private static IAudioEndpointVolume? _watched;
+    private static DateTime _watchedAt = DateTime.MinValue;
+
+    /// <summary>Cheap volume read for frequent polling (the device is re-resolved every few seconds).</summary>
+    public static bool Peek(out float level, out bool muted)
+    {
+        level = 0; muted = false;
+        try
+        {
+            if (_watched == null || (DateTime.UtcNow - _watchedAt).TotalSeconds > 3)
+            {
+                _watched = Endpoint();
+                _watchedAt = DateTime.UtcNow;
+            }
+            if (_watched == null) return false;
+            _watched.GetMasterVolumeLevelScalar(out level);
+            _watched.GetMute(out muted);
+            return true;
+        }
+        catch { _watched = null; return false; }
+    }
+
+    /// <summary>Whether the default microphone is muted (false when there is none).</summary>
+    public static bool GetMicMute()
+    {
+        var ep = Activate<IAudioEndpointVolume>(1, 0);
+        if (ep == null) return false;
+        ep.GetMute(out bool mute);
+        return mute;
+    }
+
+    /// <summary>Mutes the default microphone and the default communications microphone.</summary>
+    public static bool SetMicMute(bool mute)
+    {
+        bool any = false;
+        var ctx = Guid.Empty;
+        foreach (int role in new[] { 0, 2 })
+        {
+            var ep = Activate<IAudioEndpointVolume>(1, role);
+            if (ep == null) continue;
+            ep.SetMute(mute, ref ctx);
+            any = true;
+        }
+        return any;
     }
 }
