@@ -212,6 +212,7 @@ internal sealed class TopNotch : Window
         _pages.Add(_shelf.Page);
         _pages.Add(new NotchMixer(_accent).Page);
         _pages.Add(new NotchApps().Page);
+        _pages.Add(new NotchWallpaper().Page);
         foreach (var page in _pages)
         {
             page.View.Visibility = Visibility.Collapsed;
