@@ -673,6 +673,16 @@
           </Border>
           <Border Style="{StaticResource Card}">
             <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE8A1;"/>
+              <CheckBox x:Name="NotchBox" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="Option_Click"/>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Top island"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="A glass island at the top of the main screen shows the time, or the song that is playing. Move the pointer to it to open the player."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
               <TextBlock Style="{StaticResource RowIcon}" Text="&#xE790;"/>
               <Border DockPanel.Dock="Right" Style="{StaticResource SegmentHost}">
                 <StackPanel x:Name="PullPanel" Orientation="Horizontal">

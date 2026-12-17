@@ -38,7 +38,7 @@ float4 C4   : register(c4);   // time, ready, look on card/islands too (taskbar)
 float4 B[8] : register(c5);   // blobs: x, y, rx, ry (rx <= 0 off)
 float4 CAP[6] : register(c13);// capsules: (ax, ay, ra, on) (bx, by, rb, 0)
 float4 BOX[4] : register(c19);// extra rounded boxes (taskbar islands): x, y, w, h (w <= 0 off); radius = C2.x
-float4 SRC  : register(c23);  // backdrop source: mode (0 under the pixel, 1 just outside the shape, 2 the strip above the bar), bar top y, margin, music level
+float4 SRC  : register(c23);  // backdrop source: mode (0 under the pixel, 1 just outside the shape, 2 the strip above the bar, 3+k the strip below the shape squeezed by k), bar top y, margin, music level
 
 float sdBox(float2 p, float2 b, float r) { float2 q = abs(p) - b + r; return length(max(q, 0)) + min(max(q.x, q.y), 0) - r; }
 float sdEll(float2 p, float2 r) { r = max(r, 0.5); float k0 = length(p / r); float k1 = length(p / (r * r)); return k0 * (k0 - 1) / max(k1, 1e-4); }
@@ -179,6 +179,7 @@ float fbm(float2 p)
 // pixels are in the captured image: read only what is outside the shape (or above the bar).
 float2 srcPoint(float2 p, float d, float2 grad)
 {
+    if (SRC.x > 2.5) return float2(p.x, SRC.y + SRC.z + (SRC.y - p.y) * (SRC.x - 3));   // strip below, squeezed (top-edge island)
     if (SRC.x > 1.5) return float2(p.x, SRC.y - SRC.z - (p.y - SRC.y) * 0.8);
     if (SRC.x > 0.5) return p + grad * (max(-d, 0) + SRC.z);
     return p;

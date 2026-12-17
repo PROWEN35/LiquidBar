@@ -142,6 +142,7 @@ public partial class SettingsWindow : Window
         GlowBox.IsChecked = s.CursorGlow;
         MaxBox.IsChecked = s.SolidWhenMaximized;
         IslandBox.IsChecked = s.MusicIsland;
+        NotchBox.IsChecked = s.TopNotch;
         PhysicsBox.IsChecked = s.WindowPhysics;
         AutoHideBox.IsChecked = s.AutoHideTaskbar;
         MatchBox.IsChecked = s.MatchWallpaper;
@@ -266,6 +267,7 @@ public partial class SettingsWindow : Window
         s.CursorGlow = GlowBox.IsChecked == true;
         s.SolidWhenMaximized = MaxBox.IsChecked == true;
         s.MusicIsland = IslandBox.IsChecked == true;
+        s.TopNotch = NotchBox.IsChecked == true;
         s.WindowPhysics = PhysicsBox.IsChecked == true;
         s.AutoHideTaskbar = AutoHideBox.IsChecked == true;
         s.MatchWallpaper = MatchBox.IsChecked == true;

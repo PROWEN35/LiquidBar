@@ -59,6 +59,8 @@ public sealed class AppSettings
     public int CornerRadius { get; set; } = 14;  // px at 100% scale
     public BorderStyle Border { get; set; } = BorderStyle.Off;
     public bool MusicIsland { get; set; } = true;
+    /// <summary>Glass island at the top-centre of the main screen (time, music, tabs).</summary>
+    public bool TopNotch { get; set; } = true;
     public PullLook PullLook { get; set; } = PullLook.Water;
     /// <summary>Windows wobble while dragged; minimizing drops them into the taskbar.</summary>
     public bool WindowPhysics { get; set; } = true;

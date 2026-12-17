@@ -21,6 +21,7 @@ public static class App
     internal static MediaBridge Media { get; } = new();
 
     private static MusicIsland? _island;
+    private static TopNotch? _notch;
     private static bool _taskbarShown = true;
 
     private static MusicIsland NewIsland()
@@ -50,14 +51,21 @@ public static class App
     {
         if (DateTime.UtcNow < _previewUntil) return;
         bool island = SettingsStore.Current.MusicIsland;
+        bool notch = SettingsStore.Current.TopNotch;
         bool widgets = Widgets.AnyWants("media");
-        if (!island && !widgets)
+        if (!notch && _notch != null) { _notch.Shutdown(); _notch = null; }
+        if (!island && !widgets && !notch)
         {
             if (_island != null) { _island.Shutdown(); _island = null; }
             return;
         }
 
         var info = await Media.GetAsync();
+        if (notch)
+        {
+            _notch ??= new TopNotch();
+            _notch.Update(info);
+        }
         if (island)
         {
             _island ??= NewIsland();
@@ -264,6 +272,7 @@ public static class App
 
         statsTimer.Stop();
         _island?.Shutdown();
+        _notch?.Shutdown();
         Physics?.Dispose();
         Widgets.CloseAll();
         Engine.Dispose();
