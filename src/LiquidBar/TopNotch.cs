@@ -40,10 +40,10 @@ internal sealed class TopNotch : Window
     private static readonly FontFamily Display = new("Segoe UI Variable Display, Segoe UI");
     private static readonly FontFamily Text = new("Segoe UI Variable Text, Segoe UI");
 
-    private const double CanvasW = 520, CanvasH = 240;
+    private const double CanvasW = 560, CanvasH = 400;
     private const double IdleW = 136, IdleH = 30;
     private const double CmpW = 260, CmpH = 34;
-    private const double ExpW = 430, ExpH = 178, ExpR = 30;
+    private const double ExpR = 30;
 
     private readonly Spring _w = new(IdleW, 300, 24), _h = new(IdleH, 210, 19), _r = new(IdleH / 2, 260, 26);
     private readonly Spring _idleO = new(1, 420, 40), _cmpO = new(0, 420, 40), _expO = new(0, 260, 30);
@@ -53,6 +53,13 @@ internal sealed class TopNotch : Window
     private readonly Grid _content = new();
     private readonly RectangleGeometry _clip = new();
     private readonly Grid _idle = new(), _compact = new(), _expanded = new();
+    private readonly StackPanel _tabRow = new() { Orientation = Orientation.Horizontal };
+    private readonly Grid _pageHost = new();
+    private readonly List<NotchPage> _pages = new();
+    private readonly List<System.Windows.Shapes.Ellipse> _tabDots = new();
+    private int _page = -1, _shelfIndex;
+    private readonly NotchClipboard _clipboard = new();
+    private readonly NotchShelf _shelf = new();
     private readonly TextBlock _clock = new();
 
     // Music
@@ -112,6 +119,12 @@ internal sealed class TopNotch : Window
         // false mouse-leaves while the pointer is still inside.
         _card.MouseEnter += (_, _) => { _collapse.Stop(); SetState(State.Expanded); };
         _collapse.Tick += (_, _) => { _collapse.Stop(); if (!PointerOver()) SetState(RestState()); };
+
+        // Files dragged to the top of the screen open the shelf.
+        AllowDrop = true;
+        DragEnter += OnDrag;
+        DragOver += OnDrag;
+        Drop += (_, e) => { if (NotchShelf.HasFiles(e.Data)) { _shelf.Drop(e.Data); SetState(State.Expanded); } e.Handled = true; };
         _poll.Tick += (_, _) => Poll();
         _poll.Start();
         Show();
@@ -167,30 +180,55 @@ internal sealed class TopNotch : Window
 
     private void BuildExpanded()
     {
-        _expanded.Width = ExpW; _expanded.Height = ExpH;
         _expanded.HorizontalAlignment = HorizontalAlignment.Center;
         _expanded.VerticalAlignment = VerticalAlignment.Top;
-        _expanded.Margin = new Thickness(0);
-        var stack = new Grid { Margin = new Thickness(22, 12, 22, 12) };
+        var stack = new Grid { Margin = new Thickness(20, 10, 20, 12) };
         stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         stack.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _expanded.Children.Add(stack);
 
-        // Tab row: music now; more tabs slot in here. Settings on the far right.
+        // Tab row: one icon per page, the open one marked with a dot. Settings on the far right.
         var tabs = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 8) };
-        var gear = IconButton("", 15, 28, () => App.ShowSettings());
+        var gear = IconButton("\uE713", 14, 28, () => App.ShowSettings());
         DockPanel.SetDock(gear, Dock.Right);
         tabs.Children.Add(gear);
-        var music = new StackPanel { Width = 28 };
-        music.Children.Add(new TextBlock { Text = "", FontFamily = Icons, FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 2) });
-        music.Children.Add(new Ellipse { Width = 4, Height = 4, Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center });
-        DockPanel.SetDock(music, Dock.Left);
-        tabs.Children.Add(music);
+        DockPanel.SetDock(_tabRow, Dock.Left);
+        tabs.Children.Add(_tabRow);
         Grid.SetRow(tabs, 0);
         stack.Children.Add(tabs);
+        Grid.SetRow(_pageHost, 1);
+        stack.Children.Add(_pageHost);
 
-        // Art, title and transport.
+        _pages.Add(new NotchPage { Glyph = "\uE8D6", Name = "Music", View = BuildMusic(), Height = () => 104 });
+        _pages.Add(new NotchDashboard(_accent).Page);
+        _pages.Add(_clipboard.Page);
+        _shelfIndex = _pages.Count;
+        _pages.Add(_shelf.Page);
+        _pages.Add(new NotchMixer(_accent).Page);
+        _pages.Add(new NotchApps().Page);
+        foreach (var page in _pages)
+        {
+            page.View.Visibility = Visibility.Collapsed;
+            _pageHost.Children.Add(page.View);
+            int index = _pageHost.Children.Count - 1;
+            var dot = new System.Windows.Shapes.Ellipse { Width = 4, Height = 4, Fill = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, Opacity = 0 };
+            var col = new StackPanel();
+            var glyph = NotchUi.Glyph(page.Glyph, 14);
+            glyph.Margin = new Thickness(0, 6, 0, 2);
+            col.Children.Add(glyph);
+            col.Children.Add(dot);
+            var tab = NotchUi.IconButton(col, 30, () => ShowPage(index));
+            tab.CornerRadius = new CornerRadius(9);
+            tab.ToolTip = page.Name;
+            _tabDots.Add(dot);
+            _tabRow.Children.Add(tab);
+        }
+        ShowPage(0, quiet: true);
+    }
+
+    private FrameworkElement BuildMusic()
+    {
+        var music = new StackPanel();
         var row = new DockPanel();
         Art(_expArt, 58, 14);
         _expArt.Margin = new Thickness(0, 0, 14, 0);
@@ -198,10 +236,10 @@ internal sealed class TopNotch : Window
         row.Children.Add(_expArt);
 
         var transport = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        transport.Children.Add(IconButton("", 15, 34, () => Command("previous")));
-        _playGlyph.Text = "";
+        transport.Children.Add(IconButton("\uE892", 15, 34, () => Command("previous")));
+        _playGlyph.Text = "\uE768";
         transport.Children.Add(IconButton(_playGlyph, 20, 42, () => Command("playpause"), filled: true));
-        transport.Children.Add(IconButton("", 15, 34, () => Command("next")));
+        transport.Children.Add(IconButton("\uE893", 15, 34, () => Command("next")));
         DockPanel.SetDock(transport, Dock.Right);
         row.Children.Add(transport);
 
@@ -212,11 +250,10 @@ internal sealed class TopNotch : Window
         meta.Children.Add(_title);
         meta.Children.Add(_artist);
         row.Children.Add(meta);
-        Grid.SetRow(row, 1);
-        stack.Children.Add(row);
+        music.Children.Add(row);
 
         // Wavy progress with times.
-        var prog = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+        var prog = new Grid { Margin = new Thickness(0, 10, 0, 0) };
         prog.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
         prog.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         prog.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
@@ -239,10 +276,31 @@ internal sealed class TopNotch : Window
             e.Handled = true;
         };
         prog.Children.Add(_elapsed); prog.Children.Add(_wave); prog.Children.Add(_remain);
-        Grid.SetRow(prog, 2);
-        stack.Children.Add(prog);
+        music.Children.Add(prog);
+        return music;
     }
 
+    private void ShowPage(int index, bool quiet = false)
+    {
+        if (!quiet && index == _page) return;
+        if (_page >= 0 && _page < _pages.Count && _page != index)
+        {
+            _pages[_page].View.Visibility = Visibility.Collapsed;
+            _pages[_page].Hidden?.Invoke();
+        }
+        _page = index;
+        var page = _pages[index];
+        page.View.Visibility = Visibility.Visible;
+        for (int i = 0; i < _tabDots.Count; i++) _tabDots[i].Opacity = i == index ? 1 : 0;
+        if (_state == State.Expanded) { page.Shown?.Invoke(); SetState(State.Expanded); }
+    }
+
+    /// <summary>Open size for the current page: tab row, the page, padding.</summary>
+    private (double W, double H) ExpandedSize()
+    {
+        var page = _pages[_page];
+        return (page.Width, 10 + 36 + page.Height() + 12);
+    }
     private static void Art(Border b, double size, double radius)
     {
         b.Width = b.Height = size;
@@ -306,9 +364,30 @@ internal sealed class TopNotch : Window
         var ex = (long)Native.GetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE);
         ex |= Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
         Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, new IntPtr(ex));
+        HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+        AddClipboardFormatListener(_hwnd);
         Place();
         Kick();
     }
+
+    private void OnDrag(object sender, DragEventArgs e)
+    {
+        if (!NotchShelf.HasFiles(e.Data)) { e.Effects = DragDropEffects.None; e.Handled = true; return; }
+        e.Effects = DragDropEffects.Copy;
+        e.Handled = true;
+        _collapse.Stop();
+        if (_page != _shelfIndex) ShowPage(_shelfIndex);
+        if (_state != State.Expanded) SetState(State.Expanded);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == 0x031D /* WM_CLIPBOARDUPDATE */) _clipboard.Changed();
+        return IntPtr.Zero;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool AddClipboardFormatListener(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 
     /// <summary>Top-centre of the main screen.</summary>
     private void Place()
@@ -373,6 +452,11 @@ internal sealed class TopNotch : Window
             if (_state != State.Expanded) SetState(State.Expanded);
         }
         else if (_state == State.Expanded && !_collapse.IsEnabled) _collapse.Start();
+        if (_state == State.Expanded)
+        {
+            var (ew, eh) = ExpandedSize();
+            if (Math.Abs(ew - _w.Target) > 0.5 || Math.Abs(eh - _h.Target) > 0.5) SetState(State.Expanded);
+        }
 
         if (_playing) Tick();
     }
@@ -472,10 +556,16 @@ internal sealed class TopNotch : Window
 
     private void SetState(State s)
     {
+        bool opening = s == State.Expanded && _state != State.Expanded;
+        bool closing = s != State.Expanded && _state == State.Expanded;
         _state = s;
+        if (opening) _pages[_page].Shown?.Invoke();
+        if (closing) _pages[_page].Hidden?.Invoke();
+        var (ew, eh) = ExpandedSize();
+        _expanded.Width = ew; _expanded.Height = eh;
         (_w.Target, _h.Target, _r.Target) = s switch
         {
-            State.Expanded => (ExpW, ExpH, ExpR),
+            State.Expanded => (ew, eh, ExpR),
             State.Compact => (CmpW, CmpH, CmpH / 2),
             _ => (IdleW, IdleH, IdleH / 2),
         };
@@ -635,6 +725,7 @@ internal sealed class TopNotch : Window
 
     public void Shutdown()
     {
+        if (_hwnd != IntPtr.Zero) RemoveClipboardFormatListener(_hwnd);
         _poll.Stop();
         _collapse.Stop();
         if (_animating) CompositionTarget.Rendering -= OnRendering;
