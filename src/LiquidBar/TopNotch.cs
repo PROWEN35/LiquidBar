@@ -371,8 +371,18 @@ internal sealed class TopNotch : Window
         string key = SettingsStore.Current.IslandSurface ?? "Glass";
         if (key == _surface) return;
         _surface = key;
-        _solid = key is "Black" or "PureBlack" or "Graphite" || _glass == null;
-        if (_solid)
+        _solid = key is "Black" or "PureBlack" or "Graphite" || _glass == null || key.StartsWith("Picture:");
+        if (key.StartsWith("Picture:") && PictureBrush(key["Picture:".Length..]) is Brush picture)
+        {
+            // A picture of the user's own (clouds, sky…), darkened toward the bottom so text reads.
+            _card.Background = picture;
+            _card.BorderBrush = new LinearGradientBrush(Hex(0x10FFFFFF), Hex(0x40FFFFFF), 90);
+            _card.BorderThickness = new Thickness(1, 0, 1, 1);
+            if (_glassImg != null) _glassImg.Visibility = Visibility.Collapsed;
+            _capture?.Stop();
+            _tint.Background = new LinearGradientBrush(Hex(0x40000000), Hex(0x8C000000), 90);
+        }
+        else if (_solid)
         {
             _card.Background = key switch
             {
@@ -404,6 +414,27 @@ internal sealed class TopNotch : Window
             };
         }
         Kick();
+    }
+
+    /// <summary>Folder of pictures offered as island surfaces.</summary>
+    public static string SurfaceDir => System.IO.Path.Combine(SettingsStore.LocalDir, "surfaces");
+
+    private static Brush? PictureBrush(string file)
+    {
+        try
+        {
+            var path = System.IO.Path.Combine(SurfaceDir, System.IO.Path.GetFileName(file));
+            if (!System.IO.File.Exists(path)) return null;
+            var img = new BitmapImage();
+            img.BeginInit();
+            img.CacheOption = BitmapCacheOption.OnLoad;
+            img.UriSource = new Uri(path);
+            img.DecodePixelWidth = 1100;
+            img.EndInit();
+            img.Freeze();
+            return new ImageBrush(img) { Stretch = Stretch.UniformToFill, AlignmentY = AlignmentY.Center };
+        }
+        catch { return null; }
     }
 
     private void Fallback() => _card.Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x10, 0x11, 0x16));

@@ -195,7 +195,9 @@ internal sealed class NotchWallpaper
             thumb.MouseLeftButtonUp += (_, e) =>
             {
                 e.Handled = true;
-                Run($"-control openWallpaper -file \"{paper.Project}\"");
+                // Without a monitor number Wallpaper Engine changes just one screen: do them all.
+                int screens = System.Windows.Forms.Screen.AllScreens.Length;
+                Run(Enumerable.Range(0, screens).Select(i => $"-control openWallpaper -file \"{paper.Project}\" -monitor {i}").ToArray());
                 RefreshSoon();
             };
             _gallery.Children.Add(thumb);
@@ -248,18 +250,22 @@ internal sealed class NotchWallpaper
         return null;
     }
 
-    private void Run(string args)
+    /// <summary>Runs Wallpaper Engine commands one after another, off the UI thread.</summary>
+    private void Run(params string[] commands)
     {
         var exe = _exe;
         if (exe == null) return;
         Task.Run(() =>
         {
-            try
+            foreach (var args in commands)
             {
-                using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true });
-                p?.WaitForExit(5000);
+                try
+                {
+                    using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true });
+                    p?.WaitForExit(5000);
+                }
+                catch (Exception ex) { App.Log(ex); }
             }
-            catch (Exception ex) { App.Log(ex); }
         });
     }
 }

@@ -144,7 +144,8 @@ public partial class SettingsWindow : Window
         IslandBox.IsChecked = s.MusicIsland;
         NotchBox.IsChecked = s.TopNotch;
         NotchMaxBox.IsChecked = s.TopNotchHideMaximized;
-        foreach (var rb in SurfacePanel.Children.OfType<RadioButton>())
+        LoadPictureSurfaces();
+        foreach (var rb in SurfacePanel.Children.OfType<RadioButton>().Concat(PicturePanel.Children.OfType<RadioButton>()))
             rb.IsChecked = (string)rb.Tag == s.IslandSurface;
         IslandBlurSlider.Value = s.IslandBlur;
         IslandBlurValue.Text = $"{s.IslandBlur}%";
@@ -202,6 +203,52 @@ public partial class SettingsWindow : Window
             SettingsStore.Current.PullLook = look;
             App.SettingsChanged();
         }
+    }
+
+    /// <summary>One surface chip per picture in the island's surfaces folder.</summary>
+    private void LoadPictureSurfaces()
+    {
+        foreach (var old in PicturePanel.Children.OfType<RadioButton>().ToList()) PicturePanel.Children.Remove(old);
+        try
+        {
+            if (!System.IO.Directory.Exists(TopNotch.SurfaceDir)) return;
+            var files = System.IO.Directory.GetFiles(TopNotch.SurfaceDir)
+                .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(f => f).ToList();
+            int at = 0;
+            foreach (var f in files)
+            {
+                var rb = new RadioButton
+                {
+                    Style = (Style)FindResource("Segment"), GroupName = "surface",
+                    Tag = "Picture:" + System.IO.Path.GetFileName(f), Content = System.IO.Path.GetFileNameWithoutExtension(f),
+                    Margin = new Thickness(0, 0, 6, 6),
+                };
+                rb.Checked += Surface_Checked;
+                PicturePanel.Children.Insert(at++, rb);
+            }
+        }
+        catch (Exception ex) { App.Log(ex); }
+    }
+
+    private void AddPicture_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Pictures|*.jpg;*.jpeg;*.png", Title = "Pick a picture for the top island" };
+        if (dlg.ShowDialog(this) != true) return;
+        try
+        {
+            System.IO.Directory.CreateDirectory(TopNotch.SurfaceDir);
+            var name = System.IO.Path.GetFileName(dlg.FileName);
+            System.IO.File.Copy(dlg.FileName, System.IO.Path.Combine(TopNotch.SurfaceDir, name), overwrite: true);
+            SettingsStore.Current.IslandSurface = "Picture:" + name;
+            App.SettingsChanged();
+            _loading = true;
+            LoadPictureSurfaces();
+            foreach (var rb in SurfacePanel.Children.OfType<RadioButton>().Concat(PicturePanel.Children.OfType<RadioButton>()))
+                rb.IsChecked = (string)rb.Tag == SettingsStore.Current.IslandSurface;
+            _loading = false;
+        }
+        catch (Exception ex) { App.Log(ex); MessageBox.Show(this, "Could not add that picture.", "LiquidBar"); }
     }
 
     private void Surface_Checked(object sender, RoutedEventArgs e)

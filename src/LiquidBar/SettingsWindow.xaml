@@ -702,6 +702,9 @@
                 <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="PureBlack" Content="Pure black" Checked="Surface_Checked" Margin="0,0,6,6"/>
                 <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Graphite" Content="Graphite" Checked="Surface_Checked" Margin="0,0,6,6"/>
               </WrapPanel>
+              <WrapPanel x:Name="PicturePanel" Margin="44,4,0,0">
+                <Button x:Name="AddPictureButton" Content="Add picture…" Click="AddPicture_Click" Margin="0,0,6,6"/>
+              </WrapPanel>
             </StackPanel>
           </Border>
           <Border Style="{StaticResource Card}">
