@@ -682,6 +682,52 @@
             </DockPanel>
           </Border>
           <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <DockPanel>
+                <TextBlock Style="{StaticResource RowIcon}" Text="&#xE790;"/>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                  <TextBlock Style="{StaticResource RowTitle}" Text="Top island surface"/>
+                  <TextBlock Style="{StaticResource RowDesc}" Text="Glass bends what is behind it. Acrylic and the colored glasses are frostier and tinted. Black, Pure black and Graphite are solid."/>
+                </StackPanel>
+              </DockPanel>
+              <WrapPanel x:Name="SurfacePanel" Margin="44,10,0,0">
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Glass" Content="Glass" Checked="Surface_Checked" Margin="0,0,6,6"/>
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Acrylic" Content="Acrylic" Checked="Surface_Checked" Margin="0,0,6,6"/>
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Candy" Content="Candy glass" Checked="Surface_Checked" Margin="0,0,6,6"/>
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Rose" Content="Rose" Checked="Surface_Checked" Margin="0,0,6,6"/>
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Lavender" Content="Lavender" Checked="Surface_Checked" Margin="0,0,6,6"/>
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Peach" Content="Peach" Checked="Surface_Checked" Margin="0,0,6,6"/>
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Sakura" Content="Sakura" Checked="Surface_Checked" Margin="0,0,6,6"/>
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Black" Content="Black" Checked="Surface_Checked" Margin="0,0,6,6"/>
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="PureBlack" Content="Pure black" Checked="Surface_Checked" Margin="0,0,6,6"/>
+                <RadioButton Style="{StaticResource Segment}" GroupName="surface" Tag="Graphite" Content="Graphite" Checked="Surface_Checked" Margin="0,0,6,6"/>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE706;"/>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="IslandBlurValue" Width="44" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{StaticResource TextSecondary}"/>
+                <Slider x:Name="IslandBlurSlider" Width="200" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="IslandBlur_Changed"/>
+              </StackPanel>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Glass blur"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="How frosted the top island&apos;s glass surfaces are"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE740;"/>
+              <CheckBox x:Name="NotchMaxBox" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="Option_Click"/>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Hide the top island over maximized windows"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="Keeps the top edge clear for tabs and title bars while an app fills the main screen"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
             <DockPanel>
               <TextBlock Style="{StaticResource RowIcon}" Text="&#xE790;"/>
               <Border DockPanel.Dock="Right" Style="{StaticResource SegmentHost}">

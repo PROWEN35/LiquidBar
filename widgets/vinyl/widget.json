@@ -1,0 +1,11 @@
+{
+  "id": "vinyl",
+  "name": "Vinyl",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Now playing as a spinning record: the album art is the label. Play, pause and skip from the desktop.",
+  "entry": "index.html",
+  "width": 400,
+  "height": 170,
+  "permissions": ["media"]
+}

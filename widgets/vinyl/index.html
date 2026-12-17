@@ -1,0 +1,83 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: flex; align-items: center; gap: 16px; padding: 14px 18px 14px 14px; }
+  #bg { position: absolute; inset: -40px; background-size: cover; background-position: center; filter: blur(34px) saturate(1.3); opacity: .35; pointer-events: none; }
+
+  /* The record: grooves, a sheen that stays put, and the album art as its label. */
+  #disc { position: absolute; inset: 0; border-radius: 50%;
+    background:
+      repeating-radial-gradient(circle, rgba(255,255,255,.05) 0 1px, transparent 1px 3px),
+      radial-gradient(circle, #1b1b1f 0 30%, #0a0a0c 31% 100%);
+    box-shadow: 0 6px 18px rgba(0,0,0,.45), inset 0 0 0 1px rgba(255,255,255,.08);
+    animation: spin 3.2s linear infinite; animation-play-state: paused; }
+  #disc.playing { animation-play-state: running; }
+  #label { position: absolute; inset: 31%; border-radius: 50%; background: #5a6ca8 center / cover; box-shadow: 0 0 0 2px rgba(0,0,0,.5); }
+  #label::after { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: #0a0a0c; }
+  #rec { position: relative; flex: none; width: 118px; height: 118px; }
+  #sheen { position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+    background: conic-gradient(from 200deg, transparent 0 10%, rgba(255,255,255,.16) 16%, transparent 24% 60%, rgba(255,255,255,.10) 66%, transparent 74%); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #meta { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  #title { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #artist { font-size: 13.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #controls { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+  #controls button { background: none; border: 0; color: #fff; font: 18px "Segoe Fluent Icons", "Segoe MDL2 Assets"; width: 34px; height: 34px;
+    border-radius: 50%; cursor: pointer; transition: background-color 150ms ease, transform 120ms cubic-bezier(.23,1,.32,1); }
+  #controls button:hover { background: rgba(255,255,255,.12); }
+  #controls button:active { transform: scale(.94); }
+  #controls #play { background: rgba(255,255,255,.16); width: 40px; height: 40px; font-size: 20px; }
+  #controls button:disabled { opacity: .35; cursor: default; }
+</style>
+</head>
+<body>
+  <div class="glass">
+    <div id="bg"></div>
+    <div id="rec"><div id="disc"><div id="label"></div></div><div id="sheen"></div></div>
+    <div id="meta">
+      <div id="title">Nothing playing</div>
+      <div id="artist">Start music in any app</div>
+      <div id="controls" data-no-drag>
+        <button id="prev" title="Previous">&#xE892;</button>
+        <button id="play" title="Play / pause">&#xE768;</button>
+        <button id="next" title="Next">&#xE893;</button>
+      </div>
+    </div>
+  </div>
+<script>
+  const $ = id => document.getElementById(id);
+  let lastThumb = null;
+
+  function update(m) {
+    $('disc').classList.toggle('playing', !!(m.active && m.playing));
+    $('play').innerHTML = m.active && m.playing ? '&#xE769;' : '&#xE768;';
+    if (!m.active) {
+      $('title').textContent = 'Nothing playing';
+      $('artist').textContent = 'Start music in any app';
+      $('next').disabled = $('prev').disabled = true;
+      return;
+    }
+    $('title').textContent = m.title || 'Unknown title';
+    $('artist').textContent = m.artist || '';
+    $('next').disabled = !m.canNext;
+    $('prev').disabled = !m.canPrevious;
+    if (m.thumbnail !== lastThumb) {
+      lastThumb = m.thumbnail;
+      $('label').style.backgroundImage = m.thumbnail ? `url("${m.thumbnail}")` : '';
+      $('bg').style.backgroundImage = m.thumbnail ? `url("${m.thumbnail}")` : '';
+    }
+  }
+
+  if (window.LiquidBar) {
+    LiquidBar.on('media', update);
+    $('play').onclick = () => LiquidBar.media('playpause');
+    $('next').onclick = () => LiquidBar.media('next');
+    $('prev').onclick = () => LiquidBar.media('previous');
+  }
+</script>
+</body>
+</html>

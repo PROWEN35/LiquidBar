@@ -1,0 +1,11 @@
+{
+  "id": "date-display",
+  "name": "Date Display",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Big type for the day, date and time, straight on the wallpaper. Click it to switch between stacked, spaced and minimal styles.",
+  "entry": "index.html",
+  "width": 560,
+  "height": 230,
+  "permissions": []
+}

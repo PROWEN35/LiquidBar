@@ -479,7 +479,7 @@ internal sealed class TaskbarEngine : IDisposable
         return a << 24 | b << 16 | g << 8 | r;
     }
 
-    private static HashSet<IntPtr> MonitorsWithMaximizedWindow()
+    internal static HashSet<IntPtr> MonitorsWithMaximizedWindow()
     {
         var set = new HashSet<IntPtr>();
         Native.EnumWindows((h, _) =>

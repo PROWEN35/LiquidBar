@@ -61,6 +61,12 @@ public sealed class AppSettings
     public bool MusicIsland { get; set; } = true;
     /// <summary>Glass island at the top-centre of the main screen (time, music, tabs).</summary>
     public bool TopNotch { get; set; } = true;
+    /// <summary>Top island surface: Glass, Acrylic, Candy, Rose, Lavender, Peach, Sakura, Black, PureBlack, Graphite.</summary>
+    public string IslandSurface { get; set; } = "Glass";
+    /// <summary>How frosted the glass surfaces are, 0..100.</summary>
+    public int IslandBlur { get; set; } = 85;
+    /// <summary>Hide the top island while a window is maximized on the main screen.</summary>
+    public bool TopNotchHideMaximized { get; set; }
     public PullLook PullLook { get; set; } = PullLook.Water;
     /// <summary>Windows wobble while dragged; minimizing drops them into the taskbar.</summary>
     public bool WindowPhysics { get; set; } = true;

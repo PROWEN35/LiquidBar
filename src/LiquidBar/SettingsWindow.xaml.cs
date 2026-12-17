@@ -143,6 +143,11 @@ public partial class SettingsWindow : Window
         MaxBox.IsChecked = s.SolidWhenMaximized;
         IslandBox.IsChecked = s.MusicIsland;
         NotchBox.IsChecked = s.TopNotch;
+        NotchMaxBox.IsChecked = s.TopNotchHideMaximized;
+        foreach (var rb in SurfacePanel.Children.OfType<RadioButton>())
+            rb.IsChecked = (string)rb.Tag == s.IslandSurface;
+        IslandBlurSlider.Value = s.IslandBlur;
+        IslandBlurValue.Text = $"{s.IslandBlur}%";
         PhysicsBox.IsChecked = s.WindowPhysics;
         AutoHideBox.IsChecked = s.AutoHideTaskbar;
         MatchBox.IsChecked = s.MatchWallpaper;
@@ -197,6 +202,21 @@ public partial class SettingsWindow : Window
             SettingsStore.Current.PullLook = look;
             App.SettingsChanged();
         }
+    }
+
+    private void Surface_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        SettingsStore.Current.IslandSurface = (string)((RadioButton)sender).Tag;
+        App.SettingsChanged();
+    }
+
+    private void IslandBlur_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading || IslandBlurValue == null) return;
+        SettingsStore.Current.IslandBlur = (int)e.NewValue;
+        IslandBlurValue.Text = $"{(int)e.NewValue}%";
+        SettingsStore.Save();
     }
 
     private void Border_Checked(object sender, RoutedEventArgs e)
@@ -268,6 +288,7 @@ public partial class SettingsWindow : Window
         s.SolidWhenMaximized = MaxBox.IsChecked == true;
         s.MusicIsland = IslandBox.IsChecked == true;
         s.TopNotch = NotchBox.IsChecked == true;
+        s.TopNotchHideMaximized = NotchMaxBox.IsChecked == true;
         s.WindowPhysics = PhysicsBox.IsChecked == true;
         s.AutoHideTaskbar = AutoHideBox.IsChecked == true;
         s.MatchWallpaper = MatchBox.IsChecked == true;

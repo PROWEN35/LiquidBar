@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* No card: type sits straight on the wallpaper, with a soft shadow so it reads on any image. */
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; color: #fff;
+    font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  #root { position: absolute; inset: 0; padding: 14px 20px; display: flex; flex-direction: column; justify-content: center;
+    text-shadow: 0 2px 18px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.25); cursor: pointer; }
+  .tab { font-variant-numeric: tabular-nums; }
+
+  /* Stacked: big bold day, then date and time. */
+  .stacked #a { font-size: 76px; font-weight: 700; line-height: .95; letter-spacing: -.02em; }
+  .stacked #b { font-size: 34px; font-weight: 500; margin-top: 10px; opacity: .92; }
+  .stacked #c { font-size: 28px; font-weight: 400; margin-top: 6px; opacity: .85; }
+
+  /* Spaced: wide-tracked capitals, centred, with a quiet date and time below. */
+  .spaced { align-items: center; text-align: center; }
+  .spaced #a { font-size: 54px; font-weight: 300; letter-spacing: .42em; margin-right: -.42em; line-height: 1; }
+  .spaced #b { font-size: 14px; font-weight: 600; letter-spacing: .24em; margin-top: 16px; opacity: .9; text-transform: uppercase; }
+  .spaced #c { font-size: 14px; font-weight: 500; letter-spacing: .24em; margin-top: 8px; opacity: .75; }
+  .spaced #c::before, .spaced #c::after { content: " - "; }
+
+  /* Minimal: just a large thin time with the date underneath. */
+  .minimal #a { font-size: 96px; font-weight: 200; line-height: 1; letter-spacing: -.03em; }
+  .minimal #b { font-size: 20px; font-weight: 500; margin-top: 6px; opacity: .85; }
+  .minimal #c { display: none; }
+
+  #a, #b, #c { transition: opacity 240ms ease; }
+  .swap #a, .swap #b, .swap #c { opacity: 0 !important; }
+</style>
+</head>
+<body>
+  <div id="root" data-no-drag title="Click to change the style">
+    <div id="a"></div>
+    <div id="b"></div>
+    <div id="c" class="tab"></div>
+  </div>
+<script>
+  const styles = ['stacked', 'spaced', 'minimal'];
+  let style = styles.includes(localStorage.getItem('style')) ? localStorage.getItem('style') : 'stacked';
+  const root = document.getElementById('root');
+  const $ = id => document.getElementById(id);
+
+  function tick() {
+    const d = new Date();
+    const day = d.toLocaleDateString(undefined, { weekday: 'long' });
+    const date = d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+    const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    if (style === 'stacked') { $('a').textContent = day; $('b').textContent = date; $('c').textContent = time; }
+    else if (style === 'spaced') { $('a').textContent = day.toUpperCase(); $('b').textContent = date; $('c').textContent = time; }
+    else { $('a').textContent = time.replace(/\s?[AP]M$/i, ''); $('b').textContent = day + ', ' + date; $('c').textContent = ''; }
+  }
+
+  function apply() { root.className = style; tick(); }
+
+  root.addEventListener('click', () => {
+    root.classList.add('swap');
+    setTimeout(() => {
+      style = styles[(styles.indexOf(style) + 1) % styles.length];
+      localStorage.setItem('style', style);
+      apply();
+    }, 240);
+  });
+
+  apply();
+  setInterval(tick, 1000);
+</script>
+</body>
+</html>

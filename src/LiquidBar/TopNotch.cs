@@ -58,6 +58,11 @@ internal sealed class TopNotch : Window
     private readonly List<NotchPage> _pages = new();
     private readonly List<System.Windows.Shapes.Ellipse> _tabDots = new();
     private int _page = -1, _shelfIndex;
+    private readonly Border _tint = new() { IsHitTestVisible = false };
+    private string _surface = "";
+    private bool _solid;
+    private bool _maximizedHere;
+    private DateTime _maxCheckedAt = DateTime.MinValue;
     private readonly NotchClipboard _clipboard = new();
     private readonly NotchShelf _shelf = new();
     private readonly TextBlock _clock = new();
@@ -173,6 +178,7 @@ internal sealed class TopNotch : Window
 
         BuildExpanded();
 
+        _content.Children.Add(_tint);
         _content.Children.Add(_idle);
         _content.Children.Add(_compact);
         _content.Children.Add(_expanded);
@@ -353,6 +359,49 @@ internal sealed class TopNotch : Window
         _capture.Frame += (buf, small, sw, sh, r) => Dispatcher.BeginInvoke(() => OnBackdrop(buf, small, sw, sh, r));
     }
 
+    private static Color Hex(uint argb) => Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+
+    /// <summary>Glass (bent and frosted), tinted glass, or a solid fill, from the settings.</summary>
+    private void ApplySurface()
+    {
+        string key = SettingsStore.Current.IslandSurface ?? "Glass";
+        if (key == _surface) return;
+        _surface = key;
+        _solid = key is "Black" or "PureBlack" or "Graphite" || _glass == null;
+        if (_solid)
+        {
+            _card.Background = key switch
+            {
+                "PureBlack" => Brushes.Black,
+                "Graphite" => new LinearGradientBrush(Hex(0xFF3A3C42), Hex(0xFF24262B), 90),
+                _ => new SolidColorBrush(Hex(0xF4121318)),
+            };
+            _card.BorderBrush = key == "PureBlack" ? null : new LinearGradientBrush(Hex(0x10FFFFFF), Hex(0x38FFFFFF), 90);
+            _card.BorderThickness = new Thickness(1, 0, 1, 1);
+            if (_glassImg != null) _glassImg.Visibility = Visibility.Collapsed;
+            _capture?.Stop();
+            _tint.Background = null;
+        }
+        else
+        {
+            _card.Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
+            _card.BorderBrush = null;
+            _card.BorderThickness = new Thickness(0);
+            if (_glassImg != null) _glassImg.Visibility = Visibility.Visible;
+            _tint.Background = key switch
+            {
+                "Acrylic" => new SolidColorBrush(Hex(0x16FFFFFF)),
+                "Candy" => new LinearGradientBrush(Hex(0x66FF6FAE), Hex(0x5566A6FF), 0),
+                "Rose" => new SolidColorBrush(Hex(0x5CE0457B)),
+                "Lavender" => new SolidColorBrush(Hex(0x5C9F86FF)),
+                "Peach" => new SolidColorBrush(Hex(0x5CFF9E6B)),
+                "Sakura" => new SolidColorBrush(Hex(0x5CF7A8C8)),
+                _ => null,
+            };
+        }
+        Kick();
+    }
+
     private void Fallback() => _card.Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x10, 0x11, 0x16));
 
     // ================================================================ window
@@ -434,7 +483,15 @@ internal sealed class TopNotch : Window
     {
         if (_hwnd == IntPtr.Zero) return;
         var primary = Native.MonitorFromPoint(new Native.POINT(0, 0), 1);
-        bool hide = TaskbarEngine.FullscreenMonitor() == primary;
+        var settings = SettingsStore.Current;
+        if (settings.TopNotchHideMaximized && (DateTime.UtcNow - _maxCheckedAt).TotalMilliseconds > 400)
+        {
+            _maxCheckedAt = DateTime.UtcNow;
+            _maximizedHere = TaskbarEngine.MonitorsWithMaximizedWindow().Contains(primary);
+        }
+        else if (!settings.TopNotchHideMaximized) _maximizedHere = false;
+        bool hide = TaskbarEngine.FullscreenMonitor() == primary || _maximizedHere;
+        ApplySurface();
         if (hide != _hidden)
         {
             _hidden = hide;
@@ -664,6 +721,7 @@ internal sealed class TopNotch : Window
 
     private void UpdateGlass(Rect card, double radius)
     {
+        if (_solid) { _capture?.Stop(); return; }
         var g = _glass!;
         // The island hangs from the screen edge, so there is nothing above it to read: it mirrors
         // a squeezed strip from just below its bottom edge instead.
@@ -685,7 +743,10 @@ internal sealed class TopNotch : Window
         g.Set(1, card.X, card.Y, card.Width, card.Height);
         double bevel = Math.Max(1.5, Math.Min(small ? 8 : 18, Math.Min(card.Width, card.Height) / 2 - 1));
         g.Set(2, radius, bevel, small ? 6 : 16, 14);
-        g.Set(3, 0, 1, small ? 0.34 : 0.4, 0.85);   // water glass, darkened for legible white text
+        // Water glass, darkened for legible white text; acrylic and tinted glass are frostier.
+        double frost = _surface == "Acrylic" ? 1 : Math.Clamp(SettingsStore.Current.IslandBlur / 100.0, 0, 1);
+        double dim = _surface == "Glass" ? (small ? 0.34 : 0.4) : 0.26;
+        g.Set(3, 0, 1, dim, frost);
         g.Set(4, GlassEffect.Now, _haveBackdrop ? 1 : 0, 0, 0);
         for (int i = 5; i <= 22; i++) g.Set(i, 0, 0, 0, 0);
         g.Set(23, 3 + squeeze, bottom, 3, 0);
