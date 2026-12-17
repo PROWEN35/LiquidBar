@@ -71,6 +71,9 @@ internal sealed class NotchClipboard
             _items.RemoveAll(i => i.Text != null && i.Text == item.Text);
             _items.Insert(0, item);
             if (_items.Count > Keep) _items.RemoveRange(Keep, _items.Count - Keep);
+            // Images are kept full size so they copy back exactly; hold only a few.
+            var images = _items.Where(i => i.Image != null).Skip(3).ToList();
+            foreach (var old in images) _items.Remove(old);
             Render();
         }
         catch { /* another app is holding the clipboard */ }

@@ -98,7 +98,10 @@ internal sealed class TopNotch : Window
     private bool _animating, _hidden;
     private TimeSpan _lastRender;
     private string _regionKey = "";
-    private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    private System.Drawing.Point _lastCursor;
+    private DateTime _caughtAt = DateTime.MinValue;
+    private bool _passThrough;
     private readonly DispatcherTimer _collapse = new() { Interval = TimeSpan.FromMilliseconds(450) };
 
     public TopNotch()
@@ -471,6 +474,30 @@ internal sealed class TopNotch : Window
         return atEdge || onCard;
     }
 
+    /// <summary>
+    /// A screen sits right above the main one, so a quick flick to the top would sail past the
+    /// island. Crossing the edge where the island is holds the pointer there, like a wall; keep
+    /// pushing up for a moment and it lets go.
+    /// </summary>
+    private void CatchAtEdge()
+    {
+        var p = System.Windows.Forms.Cursor.Position;
+        var last = _lastCursor;
+        _lastCursor = p;
+        var m = PrimaryRect();
+        if (p.Y >= m.Top + 60) { _passThrough = false; return; }
+        if (_passThrough || p.Y >= m.Top) return;
+        double cx = _winX + CanvasW * _scale / 2;
+        bool inZone = Math.Abs(p.X - cx) <= (_w.X / 2 + 40) * _scale;
+        bool crossed = last.Y >= m.Top && last.Y < m.Top + 400;
+        bool held = (DateTime.UtcNow - _caughtAt).TotalMilliseconds < 300;
+        if (!inZone || (!crossed && !held)) return;
+        if (crossed && !held) _caughtAt = DateTime.UtcNow;
+        else if ((DateTime.UtcNow - _caughtAt).TotalMilliseconds > 250) { _passThrough = true; return; }
+        System.Windows.Forms.Cursor.Position = new System.Drawing.Point(p.X, m.Top);
+        _lastCursor = new System.Drawing.Point(p.X, m.Top);
+    }
+
     private Native.RECT PrimaryRect()
     {
         var mon = Native.MonitorFromPoint(new Native.POINT(0, 0), 1);
@@ -503,6 +530,7 @@ internal sealed class TopNotch : Window
 
         Place();
         _clock.Text = DateTime.Now.ToString("t");
+        CatchAtEdge();
 
         if (PointerOver())
         {
