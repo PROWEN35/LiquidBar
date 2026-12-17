@@ -69,6 +69,10 @@ public sealed class AppSettings
     public bool TopNotchHideMaximized { get; set; }
     /// <summary>Wallpaper Engine wallpapers (project.json paths) pinned to the front of the island's gallery.</summary>
     public List<string> WallpaperPins { get; set; } = new();
+    /// <summary>Game strip: Off, Games (over fullscreen apps) or Always.</summary>
+    public string GameStrip { get; set; } = "Games";
+    /// <summary>Where the game strip sits along the top: Left, Center or Right.</summary>
+    public string GameStripPosition { get; set; } = "Left";
     public PullLook PullLook { get; set; } = PullLook.Water;
     /// <summary>Windows wobble while dragged; minimizing drops them into the taskbar.</summary>
     public bool WindowPhysics { get; set; } = true;

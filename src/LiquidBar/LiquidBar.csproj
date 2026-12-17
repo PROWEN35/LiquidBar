@@ -29,18 +29,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3124.44" />
   </ItemGroup>
 
   <ItemGroup>
     <Resource Include="Assets\LiquidBar.ico" />
-    <None Include="..\LiquidBarTAP\out\LiquidBarTAP.dll" Link="LiquidBarTAP.dll"
-          Condition="Exists('..\LiquidBarTAP\out\LiquidBarTAP.dll')"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
-          ExcludeFromSingleFile="true" />
-    <None Include="..\..\widgets\**\*" LinkBase="widgets"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
-          ExcludeFromSingleFile="true" />
+    <None Include="..\LiquidBarTAP\out\LiquidBarTAP.dll" Link="LiquidBarTAP.dll" Condition="Exists('..\LiquidBarTAP\out\LiquidBarTAP.dll')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\..\widgets\**\*" LinkBase="widgets" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
 </Project>

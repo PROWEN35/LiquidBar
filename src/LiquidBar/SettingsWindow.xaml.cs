@@ -148,6 +148,9 @@ public partial class SettingsWindow : Window
         foreach (var rb in SurfacePanel.Children.OfType<RadioButton>().Concat(PicturePanel.Children.OfType<RadioButton>()))
             rb.IsChecked = (string)rb.Tag == s.IslandSurface;
         IslandBlurSlider.Value = s.IslandBlur;
+        foreach (var rb in GameStripPanel.Children.OfType<RadioButton>()) rb.IsChecked = (string)rb.Tag == s.GameStrip;
+        foreach (var rb in GameStripPosPanel.Children.OfType<RadioButton>()) rb.IsChecked = (string)rb.Tag == s.GameStripPosition;
+        UpdateFpsStatus();
         IslandBlurValue.Text = $"{s.IslandBlur}%";
         PhysicsBox.IsChecked = s.WindowPhysics;
         AutoHideBox.IsChecked = s.AutoHideTaskbar;
@@ -249,6 +252,38 @@ public partial class SettingsWindow : Window
             _loading = false;
         }
         catch (Exception ex) { App.Log(ex); MessageBox.Show(this, "Could not add that picture.", "LiquidBar"); }
+    }
+
+    private void GameStrip_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        SettingsStore.Current.GameStrip = (string)((RadioButton)sender).Tag;
+        SettingsStore.Save();
+    }
+
+    private void GameStripPos_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        SettingsStore.Current.GameStripPosition = (string)((RadioButton)sender).Tag;
+        SettingsStore.Save();
+    }
+
+    private void UpdateFpsStatus()
+    {
+        bool member = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+            .IsInRole(new System.Security.Principal.SecurityIdentifier("S-1-5-32-559"));
+        FpsStatusText.Text = member ? "Status: allowed" : "Status: not allowed yet";
+        AllowFpsButton.IsEnabled = !member;
+    }
+
+    private void AllowFps_Click(object sender, RoutedEventArgs e)
+    {
+        if (FrameCounter.RequestPermission())
+        {
+            FpsStatusText.Text = "Added. Sign out of Windows and back in, then FPS shows up.";
+            AllowFpsButton.IsEnabled = false;
+        }
+        else FpsStatusText.Text = "Not changed (the Windows prompt was cancelled or failed).";
     }
 
     private void Surface_Checked(object sender, RoutedEventArgs e)

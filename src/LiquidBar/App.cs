@@ -22,6 +22,7 @@ public static class App
 
     private static MusicIsland? _island;
     private static TopNotch? _notch;
+    private static GameStrip? _strip;
     private static bool _taskbarShown = true;
 
     private static MusicIsland NewIsland()
@@ -152,6 +153,7 @@ public static class App
 
         Engine.Start();
         _tray = new TrayIcon();
+        try { _strip = new GameStrip(); } catch (Exception ex) { Log(ex); }
         // Must run inside the dispatcher loop: WebView2 awaits need the WPF
         // SynchronizationContext to resume on the UI thread.
         _app.Dispatcher.BeginInvoke(Widgets.RestoreEnabled);
@@ -273,6 +275,7 @@ public static class App
         statsTimer.Stop();
         _island?.Shutdown();
         _notch?.Shutdown();
+        _strip?.Shutdown();
         Physics?.Dispose();
         Widgets.CloseAll();
         Engine.Dispose();

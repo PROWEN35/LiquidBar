@@ -730,6 +730,51 @@
               </StackPanel>
             </DockPanel>
           </Border>
+
+          <TextBlock Style="{StaticResource Section}" Text="Game strip"/>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE7FC;"/>
+              <Border DockPanel.Dock="Right" Style="{StaticResource SegmentHost}">
+                <StackPanel x:Name="GameStripPanel" Orientation="Horizontal">
+                  <RadioButton Style="{StaticResource Segment}" GroupName="strip" Tag="Off" Content="Off" Checked="GameStrip_Checked"/>
+                  <RadioButton Style="{StaticResource Segment}" GroupName="strip" Tag="Games" Content="In games" Checked="GameStrip_Checked"/>
+                  <RadioButton Style="{StaticResource Segment}" GroupName="strip" Tag="Always" Content="Always" Checked="GameStrip_Checked"/>
+                </StackPanel>
+              </Border>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Game strip"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="FPS with a frame-time graph, CPU, GPU load and temperature, video memory, RAM and network, over fullscreen games. Ctrl+Alt+F hides or shows it."/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE8A9;"/>
+              <Border DockPanel.Dock="Right" Style="{StaticResource SegmentHost}">
+                <StackPanel x:Name="GameStripPosPanel" Orientation="Horizontal">
+                  <RadioButton Style="{StaticResource Segment}" GroupName="strippos" Tag="Left" Content="Left" Checked="GameStripPos_Checked"/>
+                  <RadioButton Style="{StaticResource Segment}" GroupName="strippos" Tag="Center" Content="Center" Checked="GameStripPos_Checked"/>
+                  <RadioButton Style="{StaticResource Segment}" GroupName="strippos" Tag="Right" Content="Right" Checked="GameStripPos_Checked"/>
+                </StackPanel>
+              </Border>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Strip position"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="Where it sits along the top of the game&apos;s screen"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
+              <TextBlock Style="{StaticResource RowIcon}" Text="&#xE72E;"/>
+              <Button x:Name="AllowFpsButton" DockPanel.Dock="Right" Content="Allow FPS" Click="AllowFps_Click" VerticalAlignment="Center"/>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Frame rate"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="FPS is read from Windows&apos; own frame events; nothing is injected into games. Windows only allows that for members of the Performance Log Users group. Allow FPS adds you to it (Windows asks for an administrator&apos;s OK); sign out and back in afterwards."/>
+                <TextBlock x:Name="FpsStatusText" Style="{StaticResource RowDesc}" Foreground="{StaticResource TextTertiary}"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
           <Border Style="{StaticResource Card}">
             <DockPanel>
               <TextBlock Style="{StaticResource RowIcon}" Text="&#xE790;"/>
