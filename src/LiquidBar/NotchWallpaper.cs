@@ -152,7 +152,7 @@ internal sealed class NotchWallpaper
         {
             var p = Read(d);
             if (p != null) list.Add(p);
-            if (list.Count >= Columns * 2) break;
+            if (list.Count >= 200) break;
         }
         return list;
     }
@@ -181,17 +181,41 @@ internal sealed class NotchWallpaper
             _gallery.Children.Add(new TextBlock { Text = "No wallpapers found", Opacity = 0.6, FontSize = 12.5, Margin = new Thickness(4, 4, 0, 0) });
             return;
         }
-        foreach (var paper in _papers.Take(Columns * 2))
+        // Pinned favourites first (in the order they were pinned), then the newest.
+        var pins = SettingsStore.Current.WallpaperPins;
+        var ordered = pins.Select(pin => _papers.FirstOrDefault(x => string.Equals(x.Project, pin, StringComparison.OrdinalIgnoreCase)))
+            .Where(x => x != null).Select(x => x!)
+            .Concat(_papers.Where(x => !pins.Contains(x.Project, StringComparer.OrdinalIgnoreCase)));
+        foreach (var paper in ordered.Take(Columns * 2))
         {
+            bool pinned = pins.Contains(paper.Project, StringComparer.OrdinalIgnoreCase);
             var thumb = new Border
             {
                 Width = 60, Height = 50, CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 6, 6),
                 Background = paper.Preview is string pv && Thumb(pv) is ImageSource img ? new ImageBrush(img) { Stretch = Stretch.UniformToFill } : NotchUi.Dim(0x18),
-                BorderBrush = NotchUi.Dim(0x22), BorderThickness = new Thickness(1), ToolTip = paper.Title, Cursor = System.Windows.Input.Cursors.Hand,
+                BorderBrush = NotchUi.Dim(0x22), BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = paper.Title + (pinned ? "  (pinned, right-click to unpin)" : "  (right-click to pin)"),
                 RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1),
             };
             thumb.MouseEnter += (_, _) => { thumb.BorderBrush = Brushes.White; ((ScaleTransform)thumb.RenderTransform).ScaleX = ((ScaleTransform)thumb.RenderTransform).ScaleY = 1.05; };
             thumb.MouseLeave += (_, _) => { thumb.BorderBrush = NotchUi.Dim(0x22); ((ScaleTransform)thumb.RenderTransform).ScaleX = ((ScaleTransform)thumb.RenderTransform).ScaleY = 1; };
+            if (pinned)
+            {
+                thumb.Child = new Border
+                {
+                    Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Margin = new Thickness(3),
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                    Background = new SolidColorBrush(Color.FromArgb(0xB0, 0, 0, 0)), Child = NotchUi.Glyph("\uE718", 9),
+                };
+            }
+            thumb.MouseRightButtonUp += (_, e) =>
+            {
+                e.Handled = true;
+                var list = SettingsStore.Current.WallpaperPins;
+                if (list.RemoveAll(x => string.Equals(x, paper.Project, StringComparison.OrdinalIgnoreCase)) == 0) list.Add(paper.Project);
+                SettingsStore.Save();
+                BuildGallery();
+            };
             thumb.MouseLeftButtonUp += (_, e) =>
             {
                 e.Handled = true;
@@ -210,6 +234,33 @@ internal sealed class NotchWallpaper
         ImageSource? img = null;
         try
         {
+            if (path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+            {
+                // Animated previews often fade in from black: take a frame from the middle,
+                // drawn onto the full canvas (later GIF frames can be partial).
+                var dec = new GifBitmapDecoder(new Uri(path), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                if (dec.Frames.Count > 1)
+                {
+                    var first = dec.Frames[0];
+                    int w = first.PixelWidth, h = first.PixelHeight, upTo = dec.Frames.Count / 2;
+                    var visual = new DrawingVisual();
+                    using (var dc = visual.RenderOpen())
+                    {
+                        for (int i = 0; i <= upTo; i++)
+                        {
+                            var f = dec.Frames[i];
+                            var meta = f.Metadata as BitmapMetadata;
+                            double left = Convert.ToDouble(meta?.GetQuery("/imgdesc/Left") ?? 0), top = Convert.ToDouble(meta?.GetQuery("/imgdesc/Top") ?? 0);
+                            dc.DrawImage(f, new Rect(left, top, f.PixelWidth, f.PixelHeight));
+                        }
+                    }
+                    var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+                    rtb.Render(visual);
+                    rtb.Freeze();
+                    Thumbs[path] = rtb;
+                    return rtb;
+                }
+            }
             var b = new BitmapImage();
             b.BeginInit();
             b.CacheOption = BitmapCacheOption.OnLoad;

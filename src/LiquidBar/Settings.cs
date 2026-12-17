@@ -67,6 +67,8 @@ public sealed class AppSettings
     public int IslandBlur { get; set; } = 85;
     /// <summary>Hide the top island while a window is maximized on the main screen.</summary>
     public bool TopNotchHideMaximized { get; set; }
+    /// <summary>Wallpaper Engine wallpapers (project.json paths) pinned to the front of the island's gallery.</summary>
+    public List<string> WallpaperPins { get; set; } = new();
     public PullLook PullLook { get; set; } = PullLook.Water;
     /// <summary>Windows wobble while dragged; minimizing drops them into the taskbar.</summary>
     public bool WindowPhysics { get; set; } = true;
