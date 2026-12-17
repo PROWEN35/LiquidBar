@@ -1,0 +1,93 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 14px 10px; align-items: center; }
+  .city { display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; border-radius: 12px; padding: 6px 2px; transition: background-color 150ms ease; }
+  .city:hover { background: rgba(255,255,255,.07); }
+  svg { width: 62px; height: 62px; }
+  .name { font-size: 12.5px; font-weight: 600; max-width: 88px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .off { font-size: 10.5px; white-space: nowrap; color: var(--sub); font-variant-numeric: tabular-nums; }
+  #pick { position: absolute; inset: 8px; border-radius: 18px; background: rgba(20,22,28,.94); display: none; flex-direction: column; gap: 8px; padding: 14px; }
+  #pick.open { display: flex; }
+  #pick input { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); color: #fff; border-radius: 8px; padding: 7px 10px; font: inherit; outline: none; }
+  #list { overflow: auto; flex: 1; font-size: 12.5px; }
+  #list div { padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+  #list div:hover { background: rgba(255,255,255,.1); }
+</style>
+</head>
+<body>
+  <div class="glass" id="grid"></div>
+  <div id="pick" data-no-drag><input id="q" placeholder="Search a city or time zone"><div id="list"></div></div>
+<script>
+  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  let zones = JSON.parse(localStorage.getItem('zones') || 'null') || [local, 'Europe/London', 'Asia/Tokyo', 'America/New_York'];
+  const all = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : zones);
+  const $ = id => document.getElementById(id);
+  let editing = -1;
+
+  const cityName = z => z === local ? 'Here' : z.split('/').pop().replace(/_/g, ' ');
+
+  function parts(z, d) {
+    const f = new Intl.DateTimeFormat('en-US', { timeZone: z, hour: 'numeric', minute: 'numeric', second: 'numeric', hour12: false });
+    const p = Object.fromEntries(f.formatToParts(d).map(x => [x.type, x.value]));
+    return { h: +p.hour % 24, m: +p.minute, s: +p.second };
+  }
+
+  // UTC offset of a zone in minutes, e.g. "GMT+09:00" -> 540.
+  function utcMinutes(z, d) {
+    const p = new Intl.DateTimeFormat('en-US', { timeZone: z, timeZoneName: 'longOffset' }).formatToParts(d).find(x => x.type === 'timeZoneName').value;
+    const m = p.match(/GMT([+-])(\d{2}):?(\d{2})?/);
+    return m ? (m[1] === '-' ? -1 : 1) * (+m[2] * 60 + +(m[3] || 0)) : 0;
+  }
+
+  function offset(z, d) {
+    const diff = utcMinutes(z, d) - utcMinutes(local, d);
+    if (diff === 0) return 'Same time';
+    const h = diff / 60;
+    const day = new Intl.DateTimeFormat('en-US', { timeZone: z, day: 'numeric' }).format(d) !== new Intl.DateTimeFormat('en-US', { timeZone: local, day: 'numeric' }).format(d);
+    return (h > 0 ? '+' : '') + (Number.isInteger(h) ? h : h.toFixed(1)) + 'h' + (day ? (diff > 0 ? ', tomorrow' : ', yesterday') : '');
+  }
+
+  function dial(t) {
+    const night = t.h < 6 || t.h >= 19;
+    const face = night ? '#15171d' : '#f3f4f7', ink = night ? '#fff' : '#111';
+    const a = (deg, len, w, c) => { const r = (deg - 90) * Math.PI / 180; return `<line x1="50" y1="50" x2="${50 + Math.cos(r) * len}" y2="${50 + Math.sin(r) * len}" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/>`; };
+    let ticks = '';
+    for (let i = 0; i < 12; i++) { const r = i * 30 * Math.PI / 180; ticks += `<line x1="${50 + Math.sin(r) * 38}" y1="${50 - Math.cos(r) * 38}" x2="${50 + Math.sin(r) * 43}" y2="${50 - Math.cos(r) * 43}" stroke="${ink}" stroke-opacity=".5" stroke-width="2.4" stroke-linecap="round"/>`; }
+    return `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="${face}" stroke="rgba(255,255,255,.25)"/>${ticks}` +
+      a((t.h % 12) * 30 + t.m / 2, 24, 5, ink) + a(t.m * 6, 34, 3.4, ink) + a(t.s * 6, 38, 1.4, '#ff9f0a') +
+      `<circle cx="50" cy="50" r="3.4" fill="#ff9f0a"/></svg>`;
+  }
+
+  function render() {
+    const d = new Date();
+    $('grid').innerHTML = zones.map((z, i) => {
+      const t = parts(z, d);
+      return `<div class="city" data-i="${i}" data-no-drag title="Click to change">${dial(t)}<div class="name">${cityName(z)}</div><div class="off">${offset(z, d)}</div></div>`;
+    }).join('');
+  }
+
+  $('grid').addEventListener('click', e => {
+    const c = e.target.closest('.city'); if (!c) return;
+    editing = +c.dataset.i; $('pick').classList.add('open'); $('q').value = ''; list(''); $('q').focus();
+  });
+  function list(q) {
+    q = q.toLowerCase().replace(/ /g, '_');
+    $('list').innerHTML = all.filter(z => z.toLowerCase().includes(q)).slice(0, 60).map(z => `<div data-z="${z}">${z.replace(/_/g, ' ')}</div>`).join('');
+  }
+  $('q').addEventListener('input', e => list(e.target.value));
+  $('q').addEventListener('keydown', e => { if (e.key === 'Escape') $('pick').classList.remove('open'); });
+  $('list').addEventListener('click', e => {
+    const z = e.target.dataset.z; if (!z) return;
+    zones[editing] = z; localStorage.setItem('zones', JSON.stringify(zones));
+    $('pick').classList.remove('open'); render();
+  });
+
+  render();
+  setInterval(render, 1000);
+</script>
+</body>
+</html>

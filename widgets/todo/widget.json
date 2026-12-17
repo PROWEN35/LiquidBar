@@ -1,0 +1,11 @@
+{
+  "id": "todo",
+  "name": "To-do",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "A small to-do list. Type and press Enter to add, click to tick off, right-click to delete.",
+  "entry": "index.html",
+  "width": 310,
+  "height": 340,
+  "permissions": []
+}

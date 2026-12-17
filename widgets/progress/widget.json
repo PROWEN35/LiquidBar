@@ -1,0 +1,11 @@
+{
+  "id": "progress",
+  "name": "Day Progress",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "How far through the day, week, month and year you are.",
+  "entry": "index.html",
+  "width": 300,
+  "height": 210,
+  "permissions": []
+}

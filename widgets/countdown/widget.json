@@ -1,0 +1,11 @@
+{
+  "id": "countdown",
+  "name": "Countdown",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Days, hours, minutes and seconds until a date you pick. Click to change the event.",
+  "entry": "index.html",
+  "width": 320,
+  "height": 170,
+  "permissions": []
+}

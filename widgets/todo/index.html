@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: flex; flex-direction: column; gap: 8px; }
+  #head { display: flex; align-items: baseline; justify-content: space-between; }
+  #head b { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 17px; }
+  #left { font-size: 12px; color: var(--sub); }
+  #add { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); color: #fff; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 13px; outline: none; }
+  #add:focus { border-color: rgba(255,255,255,.35); }
+  #list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; scrollbar-width: none; }
+  .item { display: flex; align-items: center; gap: 10px; padding: 6px 6px; border-radius: 8px; cursor: pointer; font-size: 13.5px; transition: background-color 150ms ease; }
+  .item:hover { background: rgba(255,255,255,.07); }
+  .box { flex: none; width: 17px; height: 17px; border-radius: 50%; border: 1.6px solid rgba(255,255,255,.55); display: grid; place-items: center; transition: background-color 150ms ease, border-color 150ms ease; }
+  .done .box { background: #5ad19a; border-color: #5ad19a; }
+  .done .box::after { content: ""; width: 5px; height: 9px; border: solid #0b1a12; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); }
+  .done span { color: var(--faint); text-decoration: line-through; }
+  #empty { color: var(--faint); font-size: 12.5px; padding: 10px 4px; }
+</style>
+</head>
+<body>
+  <div class="glass">
+    <div id="head"><b>To-do</b><span id="left"></span></div>
+    <input id="add" placeholder="Add a task and press Enter" data-no-drag>
+    <div id="list" data-no-drag></div>
+  </div>
+<script>
+  const $ = id => document.getElementById(id);
+  let items = JSON.parse(localStorage.getItem('items') || '[]');
+  const save = () => localStorage.setItem('items', JSON.stringify(items));
+  const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function render() {
+    // Open tasks first, finished ones sink to the bottom.
+    const sorted = items.map((it, i) => ({ ...it, i })).sort((a, b) => a.done - b.done);
+    $('list').innerHTML = sorted.length
+      ? sorted.map(it => `<div class="item ${it.done ? 'done' : ''}" data-i="${it.i}" title="Click to tick, right-click to delete"><div class="box"></div><span>${esc(it.text)}</span></div>`).join('')
+      : '<div id="empty">Nothing to do. Nice.</div>';
+    const open = items.filter(x => !x.done).length;
+    $('left').textContent = items.length ? `${open} left` : '';
+  }
+
+  $('add').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const t = e.target.value.trim(); if (!t) return;
+    items.unshift({ text: t, done: false }); e.target.value = ''; save(); render();
+  });
+  $('list').addEventListener('click', e => {
+    const el = e.target.closest('.item'); if (!el) return;
+    items[+el.dataset.i].done = !items[+el.dataset.i].done; save(); render();
+  });
+  $('list').addEventListener('contextmenu', e => {
+    const el = e.target.closest('.item'); if (!el) return;
+    e.preventDefault(); e.stopPropagation();
+    items.splice(+el.dataset.i, 1); save(); render();
+  }, true);
+  render();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "id": "focus",
+  "name": "Focus",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Focus timer: 25 minutes of work, 5 of rest, with a soft chime and a ring that empties as you go.",
+  "entry": "index.html",
+  "width": 260,
+  "height": 270,
+  "permissions": []
+}

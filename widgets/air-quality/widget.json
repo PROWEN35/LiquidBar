@@ -1,0 +1,13 @@
+{
+  "id": "air-quality",
+  "name": "Air Quality",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Air quality index and fine particles where you are, from Open-Meteo. No account.",
+  "entry": "index.html",
+  "width": 290,
+  "height": 190,
+  "permissions": [
+    "location"
+  ]
+}

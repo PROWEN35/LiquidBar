@@ -1,0 +1,11 @@
+{
+  "id": "currency",
+  "name": "Currency",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Convert between currencies with daily rates from the European Central Bank (Frankfurter API, no account).",
+  "entry": "index.html",
+  "width": 300,
+  "height": 190,
+  "permissions": []
+}

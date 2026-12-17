@@ -1,0 +1,69 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: flex; flex-direction: column; justify-content: center; gap: 10px; cursor: pointer; }
+  #title { font-size: 14px; font-weight: 600; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #units { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .u { background: rgba(255,255,255,.07); border-radius: 12px; padding: 8px 0 6px; text-align: center; }
+  .n { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 30px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+  .l { font-size: 10.5px; color: var(--faint); margin-top: 4px; letter-spacing: .06em; text-transform: uppercase; }
+  #done { display: none; font-size: 26px; font-weight: 700; }
+  .over #units { display: none; } .over #done { display: block; }
+  #edit { position: absolute; inset: 8px; border-radius: 18px; background: rgba(20,22,28,.95); display: none; flex-direction: column; gap: 8px; padding: 14px 16px; cursor: default; }
+  #edit.open { display: flex; }
+  #edit input { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); color: #fff; border-radius: 8px; padding: 6px 10px; font: inherit; outline: none; color-scheme: dark; }
+  #edit .row { display: flex; gap: 8px; justify-content: flex-end; }
+</style>
+</head>
+<body>
+  <div class="glass" id="card" data-no-drag title="Click to change">
+    <div id="title"></div>
+    <div id="units">
+      <div class="u"><div class="n" id="d">0</div><div class="l">days</div></div>
+      <div class="u"><div class="n" id="h">0</div><div class="l">hours</div></div>
+      <div class="u"><div class="n" id="m">0</div><div class="l">min</div></div>
+      <div class="u"><div class="n" id="s">0</div><div class="l">sec</div></div>
+    </div>
+    <div id="done">It's here 🎉</div>
+  </div>
+  <div id="edit" data-no-drag>
+    <input id="name" placeholder="What are you counting down to?">
+    <input id="when" type="datetime-local">
+    <div class="row"><button class="ghost" id="cancel">Cancel</button><button class="ghost" id="save">Save</button></div>
+  </div>
+<script>
+  const $ = id => document.getElementById(id);
+  const nextNewYear = () => new Date(new Date().getFullYear() + 1, 0, 1).getTime();
+  let ev = JSON.parse(localStorage.getItem('event') || 'null') || { name: 'New Year', at: nextNewYear() };
+
+  function tick() {
+    $('title').textContent = ev.name;
+    let left = Math.max(0, ev.at - Date.now());
+    $('card').classList.toggle('over', left === 0);
+    const d = Math.floor(left / 864e5); left -= d * 864e5;
+    const h = Math.floor(left / 36e5); left -= h * 36e5;
+    const m = Math.floor(left / 6e4); left -= m * 6e4;
+    $('d').textContent = d; $('h').textContent = String(h).padStart(2, '0');
+    $('m').textContent = String(m).padStart(2, '0'); $('s').textContent = String(Math.floor(left / 1000)).padStart(2, '0');
+  }
+
+  $('card').addEventListener('click', () => {
+    $('name').value = ev.name;
+    const local = new Date(ev.at - new Date(ev.at).getTimezoneOffset() * 6e4);
+    $('when').value = local.toISOString().slice(0, 16);
+    $('edit').classList.add('open'); $('name').focus();
+  });
+  $('cancel').onclick = () => $('edit').classList.remove('open');
+  $('save').onclick = () => {
+    const at = new Date($('when').value).getTime();
+    if (!isNaN(at)) { ev = { name: $('name').value.trim() || 'Countdown', at }; localStorage.setItem('event', JSON.stringify(ev)); }
+    $('edit').classList.remove('open'); tick();
+  };
+  tick();
+  setInterval(tick, 1000);
+</script>
+</body>
+</html>

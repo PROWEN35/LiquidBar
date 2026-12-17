@@ -1,0 +1,99 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="c" data-no-drag title="Left side: shake. Right side: switch the light."></canvas>
+<script>
+  const cv = document.getElementById('c'), g = cv.getContext('2d');
+  let W, H, dpr, R, cx, cy;
+  function size() {
+    dpr = devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight;
+    cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    R = Math.min(W, H * 0.82) / 2 - 8; cx = W / 2; cy = R + 8;
+  }
+  size(); addEventListener('resize', size);
+
+  const lights = [['#ffd27a', '#2a3550'], ['#9fd4ff', '#1b2440'], ['#ff9ec7', '#33203d']];
+  let light = +(localStorage.getItem('light') || 0) % lights.length;
+  let flakes = Array.from({ length: 160 }, () => ({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, vx: 0, vy: 0, r: Math.random() * 1.6 + 0.6 }));
+  flakes.forEach(f => { f.x *= 0.85; f.y = -0.9 + Math.random() * 1.4; f.vy = Math.random() * 0.1; });   // drifting at the start
+
+  function shake() {
+    for (const f of flakes) { f.vx = (Math.random() - 0.5) * 2.2; f.vy = -Math.random() * 2.6 - 0.6; }
+  }
+  let lastHover = 0;
+  cv.addEventListener('mouseenter', () => { if (performance.now() - lastHover > 8000) { lastHover = performance.now(); shake(); } });
+  cv.addEventListener('click', e => {
+    if (e.offsetX < W / 2) shake();
+    else { light = (light + 1) % lights.length; localStorage.setItem('light', light); }
+  });
+
+  function tree(x, y, s) {
+    g.fillStyle = '#1f5b3e';
+    for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(x, y - s * (1.1 - i * 0.28)); g.lineTo(x - s * (0.38 + i * 0.1), y - s * (0.45 - i * 0.22)); g.lineTo(x + s * (0.38 + i * 0.1), y - s * (0.45 - i * 0.22)); g.fill(); }
+    g.fillStyle = '#f4f7fb'; g.beginPath(); g.moveTo(x, y - s * 1.1); g.lineTo(x - s * 0.14, y - s * 0.86); g.lineTo(x + s * 0.14, y - s * 0.86); g.fill();
+  }
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    g.clearRect(0, 0, W, H);
+    const [lamp, sky] = lights[light];
+
+    // Base.
+    const by = cy + R * 0.78;
+    const base = g.createLinearGradient(0, by, 0, H);
+    base.addColorStop(0, '#6b4a33'); base.addColorStop(1, '#2d1d12');
+    g.fillStyle = base; g.beginPath();
+    g.moveTo(cx - R * 0.78, by); g.lineTo(cx + R * 0.78, by); g.lineTo(cx + R * 0.95, H - 6); g.quadraticCurveTo(cx, H + 4, cx - R * 0.95, H - 6); g.closePath(); g.fill();
+
+    g.save();
+    g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.clip();
+    // Sky and ground.
+    const sk = g.createRadialGradient(cx, cy - R * 0.4, R * 0.1, cx, cy, R);
+    sk.addColorStop(0, sky); sk.addColorStop(1, '#0b0f1c');
+    g.fillStyle = sk; g.fillRect(cx - R, cy - R, R * 2, R * 2);
+    g.fillStyle = '#e8eef6'; g.beginPath(); g.ellipse(cx, cy + R * 0.72, R * 1.1, R * 0.34, 0, 0, Math.PI * 2); g.fill();
+
+    // Cabin with a lit window.
+    const hx = cx + R * 0.05, hy = cy + R * 0.5, hw = R * 0.42, hh = R * 0.3;
+    g.fillStyle = '#5a3b26'; g.fillRect(hx - hw / 2, hy - hh, hw, hh);
+    g.fillStyle = '#f4f7fb'; g.beginPath(); g.moveTo(hx - hw * 0.62, hy - hh); g.lineTo(hx, hy - hh - hw * 0.42); g.lineTo(hx + hw * 0.62, hy - hh); g.fill();
+    const glow = g.createRadialGradient(hx - hw * 0.18, hy - hh * 0.5, 1, hx - hw * 0.18, hy - hh * 0.5, R * 0.45);
+    glow.addColorStop(0, lamp + 'aa'); glow.addColorStop(1, lamp + '00');
+    g.fillStyle = glow; g.fillRect(cx - R, cy - R, R * 2, R * 2);
+    g.fillStyle = lamp; g.fillRect(hx - hw * 0.3, hy - hh * 0.66, hw * 0.22, hh * 0.34);
+    g.fillStyle = '#2d1d12'; g.fillRect(hx + hw * 0.12, hy - hh * 0.62, hw * 0.2, hh * 0.62);
+    tree(cx - R * 0.5, cy + R * 0.66, R * 0.5); tree(cx + R * 0.55, cy + R * 0.7, R * 0.4); tree(cx - R * 0.2, cy + R * 0.74, R * 0.3);
+
+    // Snow: swirls when shaken, then drifts down and settles.
+    g.fillStyle = '#fff';
+    for (const f of flakes) {
+      f.vy += 0.9 * dt; f.vx *= 1 - 1.6 * dt; f.vy *= 1 - 1.2 * dt;
+      f.vy = Math.min(f.vy, 0.22); f.x += f.vx * dt + Math.sin(now / 900 + f.r * 7) * 0.02 * dt; f.y += f.vy * dt;
+      if (f.x * f.x + f.y * f.y > 0.95) { const k = Math.sqrt(0.95 / (f.x * f.x + f.y * f.y)); f.x *= k; f.y *= k; f.vx *= -0.3; }
+      const floor = 0.42 + 0.3 * f.x * f.x;   // top of the snowy ground
+      const settled = f.y >= floor;
+      if (settled) { f.y = floor; f.vy = 0; f.vx = 0; }
+      g.globalAlpha = settled ? 0.18 : 0.85;   // settled snow melts into the snowy ground g.beginPath(); g.arc(cx + f.x * R, cy + f.y * R, f.r, 0, Math.PI * 2); g.fill();
+    }
+    g.globalAlpha = 1;
+    g.restore();
+
+    // Glass: rim, reflection and a soft highlight.
+    g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1.5; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
+    const hl = g.createRadialGradient(cx - R * 0.4, cy - R * 0.5, 2, cx - R * 0.4, cy - R * 0.5, R * 0.7);
+    hl.addColorStop(0, 'rgba(255,255,255,.35)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = hl; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

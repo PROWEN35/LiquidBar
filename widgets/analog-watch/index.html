@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  svg { position: absolute; inset: 6px; width: calc(100% - 12px); height: calc(100% - 12px); cursor: pointer; filter: drop-shadow(0 8px 18px rgba(0,0,0,.35)); }
+  #dial { transition: fill 1.2s ease; }
+  text { font-family: "Times New Roman", Georgia, serif; text-anchor: middle; dominant-baseline: central; }
+</style>
+</head>
+<body>
+<svg id="w" viewBox="0 0 200 200" data-no-drag>
+  <defs>
+    <radialGradient id="bezel" cx="35%" cy="30%" r="80%"><stop id="b0" offset="0"/><stop id="b1" offset=".55"/><stop id="b2" offset="1"/></radialGradient>
+    <radialGradient id="glassG" cx="30%" cy="20%" r="70%"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <circle cx="100" cy="100" r="97" fill="url(#bezel)"/>
+  <circle id="dial" cx="100" cy="100" r="86"/>
+  <g id="marks"></g>
+  <rect id="datebox" x="128" y="92" width="26" height="16" rx="3" fill="#fff" stroke="rgba(0,0,0,.25)"/>
+  <text id="date" x="141" y="100" font-size="11" fill="#111" font-family="Segoe UI, sans-serif" style="font-family:Segoe UI, sans-serif"></text>
+  <g id="hands"></g>
+  <circle cx="100" cy="100" r="86" fill="url(#glassG)" pointer-events="none"/>
+</svg>
+<script>
+  const finishes = {
+    silver:   { b: ['#f4f6f8', '#aab2bb', '#5b636c'], day: '#f2efe8', night: '#1c1e24', ink: '#16181c', hand: '#16181c', sec: '#c0392b' },
+    gold:     { b: ['#fff3c4', '#d4a648', '#7a5414'], day: '#fbf4e2', night: '#221c12', ink: '#3b2a0a', hand: '#3b2a0a', sec: '#8b1d1d' },
+    midnight: { b: ['#8fa3c7', '#2f3d5c', '#0d1424'], day: '#14203a', night: '#0a0f1c', ink: '#e9eefb', hand: '#e9eefb', sec: '#ffb020' },
+    rose:     { b: ['#ffe1d6', '#d79a86', '#80493b'], day: '#fbefe9', night: '#231816', ink: '#4a2a22', hand: '#4a2a22', sec: '#c2185b' },
+  };
+  const order = Object.keys(finishes);
+  let finish = order.includes(localStorage.getItem('finish')) ? localStorage.getItem('finish') : 'silver';
+  const romans = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+  const $ = id => document.getElementById(id);
+
+  function marks(f, night) {
+    const ink = night && finish !== 'midnight' ? '#e9e6df' : f.ink;
+    let s = '';
+    for (let i = 0; i < 60; i++) {
+      const a = i * 6 * Math.PI / 180, big = i % 5 === 0;
+      s += `<line x1="${100 + Math.sin(a) * 82}" y1="${100 - Math.cos(a) * 82}" x2="${100 + Math.sin(a) * (big ? 76 : 79)}" y2="${100 - Math.cos(a) * (big ? 76 : 79)}" stroke="${ink}" stroke-width="${big ? 1.8 : .8}" opacity=".8"/>`;
+    }
+    romans.forEach((r, i) => {
+      if (i === 3) return;   // the date window sits at III
+      const a = i * 30 * Math.PI / 180;
+      s += `<text x="${100 + Math.sin(a) * 63}" y="${100 - Math.cos(a) * 63}" font-size="${r.length > 2 ? 13 : 15}" fill="${ink}">${r}</text>`;
+    });
+    $('marks').innerHTML = s;
+    return ink;
+  }
+
+  function hand(deg, len, tail, w, color) {
+    const r = (deg - 90) * Math.PI / 180, x = Math.cos(r), y = Math.sin(r);
+    return `<line x1="${100 - x * tail}" y1="${100 - y * tail}" x2="${100 + x * len}" y2="${100 + y * len}" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`;
+  }
+
+  function draw() {
+    const f = finishes[finish], d = new Date();
+    const hr = d.getHours(), night = hr < 6 || hr >= 19;
+    $('b0').setAttribute('stop-color', f.b[0]); $('b1').setAttribute('stop-color', f.b[1]); $('b2').setAttribute('stop-color', f.b[2]);
+    $('dial').setAttribute('fill', night ? f.night : f.day);
+    const ink = marks(f, night);
+    $('date').textContent = d.getDate();
+    const s = d.getSeconds() + d.getMilliseconds() / 1000, m = d.getMinutes() + s / 60, h = (hr % 12) + m / 60;
+    $('hands').innerHTML =
+      hand(h * 30, 44, 10, 5.5, ink) + hand(m * 6, 66, 12, 3.6, ink) + hand(s * 6, 74, 18, 1.4, f.sec) +
+      `<circle cx="100" cy="100" r="4.5" fill="${f.sec}"/><circle cx="100" cy="100" r="1.6" fill="#fff"/>`;
+    requestAnimationFrame(draw);
+  }
+
+  $('w').addEventListener('click', () => { finish = order[(order.indexOf(finish) + 1) % order.length]; localStorage.setItem('finish', finish); });
+  draw();
+</script>
+</body>
+</html>

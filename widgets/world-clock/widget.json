@@ -1,0 +1,11 @@
+{
+  "id": "world-clock",
+  "name": "World Clock",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Your time and three other cities with little analog dials. Click a city to change it.",
+  "entry": "index.html",
+  "width": 400,
+  "height": 170,
+  "permissions": []
+}

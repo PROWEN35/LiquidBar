@@ -1,0 +1,66 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+  #screen { text-align: right; padding: 4px 6px 2px; min-height: 64px; display: flex; flex-direction: column; justify-content: flex-end; }
+  #expr { font-size: 12.5px; color: var(--faint); min-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #val { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+  #keys { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  #keys button { border: 0; border-radius: 12px; background: rgba(255,255,255,.09); color: #fff; font: 600 17px "Segoe UI Variable Display", "Segoe UI", sans-serif; cursor: pointer;
+    transition: background-color 150ms ease, transform 100ms cubic-bezier(.23,1,.32,1); }
+  #keys button:hover { background: rgba(255,255,255,.16); }
+  #keys button:active { transform: scale(.95); }
+  #keys .op { background: rgba(255,159,10,.85); }
+  #keys .op:hover { background: rgba(255,170,40,.95); }
+  #keys .fn { background: rgba(255,255,255,.2); }
+  #keys .zero { grid-column: span 2; }
+</style>
+</head>
+<body>
+  <div class="glass">
+    <div id="screen"><div id="expr"></div><div id="val">0</div></div>
+    <div id="keys" data-no-drag>
+      <button class="fn" data-k="C">AC</button><button class="fn" data-k="±">±</button><button class="fn" data-k="%">%</button><button class="op" data-k="/">÷</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button><button class="op" data-k="*">×</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button><button class="op" data-k="-">−</button>
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button><button class="op" data-k="+">+</button>
+      <button class="zero" data-k="0">0</button><button data-k=".">.</button><button class="op" data-k="=">=</button>
+    </div>
+  </div>
+<script>
+  const $ = id => document.getElementById(id);
+  let cur = '0', acc = null, op = null, fresh = false;
+  const sym = { '/': '÷', '*': '×', '-': '−', '+': '+' };
+  const fmt = n => { if (!isFinite(n)) return 'Error'; const s = String(+n.toPrecision(12)); return s.length > 12 ? n.toExponential(6) : s; };
+  const apply = (a, b, o) => o === '+' ? a + b : o === '-' ? a - b : o === '*' ? a * b : a / b;
+  function show() { $('val').textContent = cur; $('expr').textContent = acc !== null && op ? `${fmt(acc)} ${sym[op]}` : ''; }
+
+  function press(k) {
+    if (/[0-9]/.test(k)) { cur = fresh || cur === '0' ? k : (cur.length < 14 ? cur + k : cur); fresh = false; }
+    else if (k === '.') { if (fresh) { cur = '0.'; fresh = false; } else if (!cur.includes('.')) cur += '.'; }
+    else if (k === 'C') { cur = '0'; acc = null; op = null; }
+    else if (k === '±') cur = cur.startsWith('-') ? cur.slice(1) : (cur === '0' ? cur : '-' + cur);
+    else if (k === '%') cur = fmt(parseFloat(cur) / 100);
+    else if (k === 'Backspace') cur = cur.length > 1 ? cur.slice(0, -1) : '0';
+    else if (k in sym) {
+      if (acc !== null && op && !fresh) cur = fmt(apply(acc, parseFloat(cur), op));
+      acc = parseFloat(cur); op = k; fresh = true;
+    }
+    else if (k === '=' || k === 'Enter') {
+      if (acc !== null && op) { cur = fmt(apply(acc, parseFloat(cur), op)); acc = null; op = null; fresh = true; }
+    }
+    show();
+  }
+  $('keys').addEventListener('click', e => { const k = e.target.dataset.k; if (k) press(k); });
+  addEventListener('keydown', e => {
+    const map = { Escape: 'C', Delete: 'C', ',': '.' };
+    const k = map[e.key] || e.key;
+    if (/^[0-9.+\-*/=%]$/.test(k) || k === 'Enter' || k === 'Backspace' || k === 'C') { e.preventDefault(); press(k); }
+  });
+  show();
+</script>
+</body>
+</html>

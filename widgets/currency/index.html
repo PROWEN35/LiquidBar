@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+  .line { display: flex; gap: 8px; align-items: center; }
+  input, select { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); color: #fff; border-radius: 9px; padding: 6px 8px; font: inherit; outline: none; color-scheme: dark; }
+  input { flex: 1; min-width: 0; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  select { width: 82px; font-size: 13px; }
+  #out { flex: 1; font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; }
+  #swap { width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; cursor: pointer; font: 12px "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+  #swap:hover { background: rgba(255,255,255,.2); }
+  #note { font-size: 11px; color: var(--faint); }
+</style>
+</head>
+<body>
+  <div class="glass" data-no-drag>
+    <div class="line"><input id="amt" value="1" inputmode="decimal"><select id="from"></select></div>
+    <div class="line"><div id="out">…</div><button id="swap" title="Swap">&#xE8CB;</button><select id="to"></select></div>
+    <div id="note"></div>
+  </div>
+<script>
+  const $ = id => document.getElementById(id);
+  const list = ['USD','EUR','GBP','JPY','CAD','AUD','CHF','CNY','INR','MXN','BRL','KRW','SEK','NOK','DKK','PLN','NZD','SGD','HKD','ZAR','TRY'];
+  const st = JSON.parse(localStorage.getItem('pair') || 'null') || { from: 'USD', to: 'EUR' };
+  for (const s of ['from', 'to']) $(s).innerHTML = list.map(c => `<option>${c}</option>`).join('');
+  $('from').value = st.from; $('to').value = st.to;
+  let rates = {}, ratesFor = null, date = '';
+
+  async function load() {
+    const base = $('from').value;
+    try {
+      const r = await (await fetch(`https://api.frankfurter.dev/v1/latest?base=${base}`)).json();
+      rates = r.rates; rates[base] = 1; ratesFor = base; date = `ECB rates ${r.date}`;
+    } catch {
+      try {   // backup source
+        const r = await (await fetch(`https://open.er-api.com/v6/latest/${base}`)).json();
+        rates = r.rates; ratesFor = base; date = `rates ${new Date(r.time_last_update_unix * 1000).toLocaleDateString()}`;
+      } catch { $('note').textContent = 'Rates unavailable offline'; }
+    }
+    calc();
+  }
+  function calc() {
+    const a = parseFloat($('amt').value.replace(',', '.')) || 0, to = $('to').value;
+    if (ratesFor !== $('from').value || rates[to] == null) { $('out').textContent = '…'; return; }
+    const v = a * rates[to];
+    $('out').textContent = new Intl.NumberFormat(undefined, { style: 'currency', currency: to, maximumFractionDigits: v < 1 ? 4 : 2 }).format(v);
+    $('note').textContent = `1 ${ratesFor} = ${rates[to].toFixed(4)} ${to} · ${date}`;
+  }
+  const keep = () => localStorage.setItem('pair', JSON.stringify({ from: $('from').value, to: $('to').value }));
+  $('amt').addEventListener('input', calc);
+  $('from').addEventListener('change', () => { keep(); load(); });
+  $('to').addEventListener('change', () => { keep(); calc(); });
+  $('swap').onclick = () => { const f = $('from').value; $('from').value = $('to').value; $('to').value = f; keep(); load(); };
+  load();
+  setInterval(load, 6 * 36e5);
+</script>
+</body>
+</html>

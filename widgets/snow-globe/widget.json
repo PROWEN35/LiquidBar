@@ -1,0 +1,11 @@
+{
+  "id": "snow-globe",
+  "name": "Snow Globe",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "A little winter scene in a glass globe. Click the left side to shake the snow, the right side to switch the light.",
+  "entry": "index.html",
+  "width": 260,
+  "height": 300,
+  "permissions": []
+}

@@ -1,0 +1,106 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: grid; grid-template-columns: 1fr 92px; gap: 12px; align-items: center; padding: 12px 16px; }
+  svg.arc { width: 100%; height: 92px; overflow: visible; }
+  .times { display: flex; justify-content: space-between; font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .times b { color: #fff; font-weight: 600; display: block; font-size: 14px; }
+  #moon { text-align: center; }
+  #moon svg { width: 62px; height: 62px; }
+  #phase { font-size: 12px; margin-top: 4px; }
+  #illum { font-size: 11px; color: var(--sub); }
+  #day { font-size: 11.5px; color: var(--sub); text-align: center; margin-top: 2px; }
+</style>
+</head>
+<body>
+  <div class="glass">
+    <div>
+      <svg class="arc" viewBox="0 0 200 92">
+        <line x1="4" y1="80" x2="196" y2="80" stroke="rgba(255,255,255,.25)" stroke-width="1"/>
+        <path d="M10 80 Q100 -20 190 80" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="1.5" stroke-dasharray="3 4"/>
+        <path id="done" fill="none" stroke="#ffcf5a" stroke-width="2.5" stroke-linecap="round"/>
+        <circle id="sun" r="7" fill="#ffcf5a" style="filter: drop-shadow(0 0 6px #ffb020)"/>
+      </svg>
+      <div class="times"><span><b id="rise">--:--</b>Sunrise</span><span style="text-align:right"><b id="set">--:--</b>Sunset</span></div>
+      <div id="day"></div>
+    </div>
+    <div id="moon"><svg viewBox="0 0 100 100" id="moonsvg"></svg><div id="phase"></div><div id="illum"></div></div>
+  </div>
+<script>
+  const $ = id => document.getElementById(id);
+  let loc = JSON.parse(localStorage.getItem('loc') || 'null');
+  let sun = null;
+  const fmt = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+  // Point on the quadratic arc for t in 0..1.
+  const pt = t => ({ x: (1 - t) ** 2 * 10 + 2 * (1 - t) * t * 100 + t * t * 190, y: (1 - t) ** 2 * 80 + 2 * (1 - t) * t * -20 + t * t * 80 });
+
+  function drawSun() {
+    if (!sun) return;
+    const now = Date.now();
+    const t = Math.min(1, Math.max(0, (now - sun.rise) / (sun.set - sun.rise)));
+    const up = now > sun.rise && now < sun.set;
+    const p = pt(t);
+    $('sun').setAttribute('cx', p.x); $('sun').setAttribute('cy', up ? p.y : 80);
+    $('sun').style.opacity = up ? 1 : .35;
+    let d = 'M10 80';
+    for (let i = 1; i <= 30; i++) { const q = pt(t * i / 30); d += ` L${q.x.toFixed(1)} ${q.y.toFixed(1)}`; }
+    $('done').setAttribute('d', up ? d : '');
+    const len = (sun.set - sun.rise) / 36e5;
+    $('day').textContent = `${Math.floor(len)}h ${Math.round((len % 1) * 60)}m of daylight`;
+  }
+
+  // Moon phase from the synodic month, counted from a known new moon.
+  function drawMoon() {
+    const synodic = 29.530588853, ref = Date.UTC(2000, 0, 6, 18, 14);
+    const age = (((Date.now() - ref) / 864e5) % synodic + synodic) % synodic;
+    const f = age / synodic;
+    const illum = (1 - Math.cos(2 * Math.PI * f)) / 2;
+    const names = ['New moon', 'Waxing crescent', 'First quarter', 'Waxing gibbous', 'Full moon', 'Waning gibbous', 'Last quarter', 'Waning crescent'];
+    $('phase').textContent = names[Math.floor(f * 8 + 0.5) % 8];
+    $('illum').textContent = `${Math.round(illum * 100)}% lit`;
+    // Lit part: half disc plus an ellipse whose width follows the phase.
+    const waxing = f < 0.5, k = Math.cos(2 * Math.PI * f) * 40;   // terminator x-radius
+    const r = 40, sweepLit = waxing ? 1 : 0;
+    const d = `M50 10 A${r} ${r} 0 0 ${sweepLit} 50 90 A${Math.abs(k)} ${r} 0 0 ${(k > 0) === waxing ? 0 : 1} 50 10 Z`;
+    $('moonsvg').innerHTML =
+      `<circle cx="50" cy="50" r="40" fill="#2a2d36"/>` +
+      `<path d="${d}" fill="#f1efe6" style="filter: drop-shadow(0 0 6px rgba(255,255,240,.35))"/>` +
+      `<circle cx="50" cy="50" r="40" fill="none" stroke="rgba(255,255,255,.2)"/>`;
+  }
+
+  async function load() {
+    if (!loc) return locate();
+    try {
+      const u = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&daily=sunrise,sunset&timezone=auto&forecast_days=1&timeformat=unixtime`;
+      const r = await (await fetch(u)).json();
+      sun = { rise: r.daily.sunrise[0] * 1000, set: r.daily.sunset[0] * 1000 };
+      $('rise').textContent = fmt(new Date(sun.rise)); $('set').textContent = fmt(new Date(sun.set));
+      drawSun();
+    } catch { $('day').textContent = 'Offline'; }
+  }
+
+  // Windows location if allowed, otherwise the city of your IP address.
+  function locate() {
+    let done = false;
+    const save = l => { loc = l; localStorage.setItem('loc', JSON.stringify(l)); load(); };
+    async function byIp() {
+      if (done) return; done = true;
+      try { const r = await (await fetch('https://get.geojs.io/v1/ip/geo.json')).json(); save({ lat: +(+r.latitude).toFixed(2), lon: +(+r.longitude).toFixed(2) }); }
+      catch { $('day').textContent = 'Location unavailable'; }
+    }
+    if (!window.LiquidBar || !LiquidBar.locate) return byIp();
+    const watchdog = setTimeout(byIp, 15000);
+    LiquidBar.on('location', m => { clearTimeout(watchdog); if (!m.ok) return byIp(); if (done) return; done = true; save({ lat: m.lat, lon: m.lon }); });
+    LiquidBar.locate();
+  }
+
+  drawMoon(); load();
+  setInterval(drawSun, 60000);
+  setInterval(() => { drawMoon(); load(); }, 6 * 36e5);
+</script>
+</body>
+</html>

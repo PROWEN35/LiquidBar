@@ -1,0 +1,86 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+  #ring { position: relative; width: 150px; height: 150px; }
+  #ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  #ring circle { fill: none; stroke-width: 9; stroke-linecap: round; }
+  #track { stroke: rgba(255,255,255,.12); }
+  #arc { stroke: #ff7a59; transition: stroke-dashoffset 400ms linear, stroke 300ms ease; }
+  .rest #arc { stroke: #5ad19a; }
+  #mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  #time { font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; font-size: 36px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #mode { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
+  #row { display: flex; gap: 10px; align-items: center; }
+  #row button { width: 38px; height: 38px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; cursor: pointer;
+    font: 15px "Segoe Fluent Icons", "Segoe MDL2 Assets"; transition: background-color 150ms ease, transform 120ms cubic-bezier(.23,1,.32,1); }
+  #row button:hover { background: rgba(255,255,255,.2); } #row button:active { transform: scale(.94); }
+  #row #go { width: 46px; height: 46px; font-size: 18px; background: rgba(255,255,255,.2); }
+  #count { font-size: 11.5px; color: var(--sub); }
+</style>
+</head>
+<body>
+  <div class="glass" id="card">
+    <div id="ring">
+      <svg viewBox="0 0 150 150"><circle id="track" cx="75" cy="75" r="66"/><circle id="arc" cx="75" cy="75" r="66"/></svg>
+      <div id="mid"><div id="time">25:00</div><div id="mode">Focus</div></div>
+    </div>
+    <div id="row" data-no-drag>
+      <button id="reset" title="Reset">&#xE72C;</button>
+      <button id="go" title="Start / pause">&#xE768;</button>
+      <button id="skip" title="Skip">&#xE893;</button>
+    </div>
+    <div id="count"></div>
+  </div>
+<script>
+  const FOCUS = 25 * 60, REST = 5 * 60, C = 2 * Math.PI * 66;
+  const $ = id => document.getElementById(id);
+  let mode = 'focus', left = FOCUS, endAt = null, done = +(localStorage.getItem('done-' + new Date().toDateString()) || 0);
+  $('arc').style.strokeDasharray = C;
+
+  function chime() {
+    try {
+      const ctx = new AudioContext();
+      [660, 880, 990].forEach((f, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = f; o.type = 'sine';
+        g.gain.setValueAtTime(0, ctx.currentTime + i * 0.18);
+        g.gain.linearRampToValueAtTime(0.18, ctx.currentTime + i * 0.18 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.18 + 0.9);
+        o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + i * 0.18); o.stop(ctx.currentTime + i * 0.18 + 1);
+      });
+    } catch {}
+  }
+
+  function switchMode() {
+    if (mode === 'focus') { done++; localStorage.setItem('done-' + new Date().toDateString(), done); }
+    mode = mode === 'focus' ? 'rest' : 'focus';
+    left = mode === 'focus' ? FOCUS : REST;
+    endAt = null;
+  }
+
+  function tick() {
+    if (endAt) {
+      left = Math.max(0, Math.round((endAt - Date.now()) / 1000));
+      if (left === 0) { chime(); switchMode(); }
+    }
+    const total = mode === 'focus' ? FOCUS : REST;
+    $('time').textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+    $('mode').textContent = mode === 'focus' ? 'Focus' : 'Break';
+    $('card').classList.toggle('rest', mode === 'rest');
+    $('arc').style.strokeDashoffset = C * (1 - left / total);
+    $('go').innerHTML = endAt ? '&#xE769;' : '&#xE768;';
+    $('count').textContent = done ? `${done} session${done > 1 ? 's' : ''} today` : 'Ready when you are';
+  }
+
+  $('go').onclick = () => { endAt = endAt ? null : Date.now() + left * 1000; tick(); };
+  $('reset').onclick = () => { endAt = null; left = mode === 'focus' ? FOCUS : REST; tick(); };
+  $('skip').onclick = () => { switchMode(); tick(); };
+  tick();
+  setInterval(tick, 500);
+</script>
+</body>
+</html>

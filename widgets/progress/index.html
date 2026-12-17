@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="glass.css">
+<style>
+  .glass { display: flex; flex-direction: column; justify-content: center; gap: 11px; }
+  .row .top { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 5px; }
+  .row .top span:last-child { color: var(--sub); font-variant-numeric: tabular-nums; }
+  .bar { height: 7px; border-radius: 4px; background: rgba(255,255,255,.12); overflow: hidden; }
+  .fill { height: 100%; border-radius: 4px; transition: width 600ms cubic-bezier(.23,1,.32,1); }
+</style>
+</head>
+<body>
+  <div class="glass" id="rows"></div>
+<script>
+  const colors = ['#ffb347', '#7ab8ff', '#b38cff', '#5ad19a'];
+  function spans(now) {
+    const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+    const dayStart = new Date(y, m, d), weekStart = new Date(y, m, d - ((now.getDay() + 6) % 7));
+    return [
+      ['Today', dayStart, new Date(y, m, d + 1)],
+      ['This week', weekStart, new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 7)],
+      [now.toLocaleDateString(undefined, { month: 'long' }), new Date(y, m, 1), new Date(y, m + 1, 1)],
+      [String(y), new Date(y, 0, 1), new Date(y + 1, 0, 1)],
+    ];
+  }
+  function render() {
+    const now = new Date();
+    document.getElementById('rows').innerHTML = spans(now).map(([name, a, b], i) => {
+      const p = Math.min(100, (now - a) / (b - a) * 100);
+      return `<div class="row"><div class="top"><span>${name}</span><span>${p.toFixed(p < 10 ? 1 : 0)}%</span></div><div class="bar"><div class="fill" style="width:${p}%;background:${colors[i]}"></div></div></div>`;
+    }).join('');
+  }
+  render();
+  setInterval(render, 30000);
+</script>
+</body>
+</html>

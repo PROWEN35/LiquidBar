@@ -1,0 +1,11 @@
+{
+  "id": "analog-watch",
+  "name": "Watch Face",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "A Roman-numeral watch with a date window. The dial dims at night. Click to change the finish.",
+  "entry": "index.html",
+  "width": 270,
+  "height": 270,
+  "permissions": []
+}

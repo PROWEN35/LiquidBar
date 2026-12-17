@@ -1,0 +1,11 @@
+{
+  "id": "calculator",
+  "name": "Calculator",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "A glass calculator. Works with the keyboard too.",
+  "entry": "index.html",
+  "width": 260,
+  "height": 350,
+  "permissions": []
+}

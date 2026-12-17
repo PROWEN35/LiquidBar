@@ -1,0 +1,13 @@
+{
+  "id": "sun-moon",
+  "name": "Sun & Moon",
+  "version": "1.0.0",
+  "author": "LiquidBar",
+  "description": "Sunrise and sunset with the sun on its arc, and tonight's moon phase. Uses Open-Meteo, no account.",
+  "entry": "index.html",
+  "width": 310,
+  "height": 190,
+  "permissions": [
+    "location"
+  ]
+}
