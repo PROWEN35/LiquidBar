@@ -145,6 +145,17 @@ public partial class SettingsWindow : Window
         NotchBox.IsChecked = s.TopNotch;
         NotchMaxBox.IsChecked = s.TopNotchHideMaximized;
         LoadPictureSurfaces();
+        try
+        {
+            var clouds = System.IO.Path.Combine(TopNotch.BuiltInDir, "Clouds.jpg");
+            if (System.IO.File.Exists(clouds))
+            {
+                var bi = new System.Windows.Media.Imaging.BitmapImage();
+                bi.BeginInit(); bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bi.UriSource = new Uri(clouds); bi.DecodePixelWidth = 200; bi.EndInit();
+                CloudsPreview.ImageSource = bi;
+            }
+        }
+        catch { }
         foreach (var rb in SurfacePanel.Children.OfType<RadioButton>().Concat(PicturePanel.Children.OfType<RadioButton>()))
             rb.IsChecked = (string)rb.Tag == s.IslandSurface;
         IslandBlurSlider.Value = s.IslandBlur;
@@ -214,8 +225,9 @@ public partial class SettingsWindow : Window
         foreach (var old in PicturePanel.Children.OfType<RadioButton>().ToList()) PicturePanel.Children.Remove(old);
         try
         {
-            if (!System.IO.Directory.Exists(TopNotch.SurfaceDir)) return;
-            var files = System.IO.Directory.GetFiles(TopNotch.SurfaceDir)
+            var dirs = new[] { TopNotch.BuiltInDir, TopNotch.SurfaceDir }.Where(System.IO.Directory.Exists);
+            var files = dirs.SelectMany(System.IO.Directory.GetFiles)
+                .GroupBy(f => System.IO.Path.GetFileName(f), StringComparer.OrdinalIgnoreCase).Select(g => g.Last())
                 .Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(f => f).ToList();
             int at = 0;
@@ -234,6 +246,25 @@ public partial class SettingsWindow : Window
         catch (Exception ex) { App.Log(ex); }
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern bool SystemParametersInfo(uint action, uint param, string value, uint flags);
+
+    /// <summary>Makes the built-in clouds picture the Windows desktop wallpaper.</summary>
+    private void UseWallpaper_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var src = System.IO.Path.Combine(TopNotch.BuiltInDir, "Clouds.jpg");
+            var dir = System.IO.Path.Combine(SettingsStore.LocalDir, "wallpapers");
+            System.IO.Directory.CreateDirectory(dir);
+            var dst = System.IO.Path.Combine(dir, "Clouds.jpg");   // a stable copy Windows can keep using
+            System.IO.File.Copy(src, dst, overwrite: true);
+            bool ok = SystemParametersInfo(20 /* SPI_SETDESKWALLPAPER */, 0, dst, 0x01 | 0x02 /* UPDATEINIFILE | SENDCHANGE */);
+            WallpaperStatus.Text = ok ? "Set as your desktop wallpaper. (Apps like Wallpaper Engine draw over it while they run.)" : "Windows did not accept the picture.";
+        }
+        catch (Exception ex) { App.Log(ex); WallpaperStatus.Text = "Could not set the wallpaper."; }
+    }
+
     private void AddPicture_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Pictures|*.jpg;*.jpeg;*.png", Title = "Pick a picture for the top island" };
@@ -247,6 +278,17 @@ public partial class SettingsWindow : Window
             App.SettingsChanged();
             _loading = true;
             LoadPictureSurfaces();
+        try
+        {
+            var clouds = System.IO.Path.Combine(TopNotch.BuiltInDir, "Clouds.jpg");
+            if (System.IO.File.Exists(clouds))
+            {
+                var bi = new System.Windows.Media.Imaging.BitmapImage();
+                bi.BeginInit(); bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bi.UriSource = new Uri(clouds); bi.DecodePixelWidth = 200; bi.EndInit();
+                CloudsPreview.ImageSource = bi;
+            }
+        }
+        catch { }
             foreach (var rb in SurfacePanel.Children.OfType<RadioButton>().Concat(PicturePanel.Children.OfType<RadioButton>()))
                 rb.IsChecked = (string)rb.Tag == SettingsStore.Current.IslandSurface;
             _loading = false;

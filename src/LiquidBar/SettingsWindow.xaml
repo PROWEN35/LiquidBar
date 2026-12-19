@@ -731,6 +731,21 @@
             </DockPanel>
           </Border>
 
+          <TextBlock Style="{StaticResource Section}" Text="Wallpaper"/>
+          <Border Style="{StaticResource Card}">
+            <DockPanel>
+              <Border DockPanel.Dock="Left" Width="96" Height="54" CornerRadius="6" Margin="0,0,14,0">
+                <Border.Background><ImageBrush x:Name="CloudsPreview" Stretch="UniformToFill"/></Border.Background>
+              </Border>
+              <Button DockPanel.Dock="Right" Content="Use as wallpaper" Click="UseWallpaper_Click" VerticalAlignment="Center"/>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Style="{StaticResource RowTitle}" Text="Clouds"/>
+                <TextBlock Style="{StaticResource RowDesc}" Text="Black and white clouds, built into LiquidBar. Also available as a top island surface."/>
+                <TextBlock x:Name="WallpaperStatus" Style="{StaticResource RowDesc}" Foreground="{StaticResource TextTertiary}"/>
+              </StackPanel>
+            </DockPanel>
+          </Border>
+
           <TextBlock Style="{StaticResource Section}" Text="Game strip"/>
           <Border Style="{StaticResource Card}">
             <DockPanel>

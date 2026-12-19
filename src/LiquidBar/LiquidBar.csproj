@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\LiquidBar.ico" />
+    <None Include="Assets\Wallpapers\*.jpg" Link="wallpapers\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\LiquidBarTAP\out\LiquidBarTAP.dll" Link="LiquidBarTAP.dll" Condition="Exists('..\LiquidBarTAP\out\LiquidBarTAP.dll')" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\..\widgets\**\*" LinkBase="widgets" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>

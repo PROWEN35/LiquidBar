@@ -567,11 +567,15 @@ internal sealed class TopNotch : Window
     /// <summary>Folder of pictures offered as island surfaces.</summary>
     public static string SurfaceDir => System.IO.Path.Combine(SettingsStore.LocalDir, "surfaces");
 
+    /// <summary>Wallpapers that ship with LiquidBar (also offered as island surfaces).</summary>
+    public static string BuiltInDir => System.IO.Path.Combine(AppContext.BaseDirectory, "wallpapers");
+
     private static Brush? PictureBrush(string file)
     {
         try
         {
             var path = System.IO.Path.Combine(SurfaceDir, System.IO.Path.GetFileName(file));
+            if (!System.IO.File.Exists(path)) path = System.IO.Path.Combine(BuiltInDir, System.IO.Path.GetFileName(file));
             if (!System.IO.File.Exists(path)) return null;
             var img = new BitmapImage();
             img.BeginInit();
